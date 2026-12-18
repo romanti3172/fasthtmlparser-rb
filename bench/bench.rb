@@ -3,10 +3,11 @@
 # Benchmarks of fasthtmlparser against Nokogiri (libxml2's HTML4 parser and the HTML5 parser gumbo) and Oga: parsing
 # pages, scraping records (parse + extract), converting a page to Markdown against reverse_markdown (on Nokogiri), and
 # sanitizing untrusted HTML against the sanitize gem (Sanitize::Config::RELAXED), Loofah and rails-html-sanitizer (all
-# on Nokogiri). Every scraper is first checked to return exactly the same records.
+# on Nokogiri), and reading the JSON-LD of a page against Nokogiri + JSON.parse of its blocks. Every scraper is first
+# checked to return exactly the same records.
 #
 #   bundle install          (in this folder)
-#   bundle exec ruby bench.rb [seconds per measurement, default 2] [sections, default parse,scrape,markdown,sanitize]
+#   bundle exec ruby bench.rb [seconds per measurement, default 2] [sections, default parse,scrape,markdown,sanitize,jsonld]
 #
 # The library itself is loaded from ../lib (the Gemfile points there), so the benchmark always runs the working copy.
 
@@ -16,6 +17,7 @@ require "reverse_markdown"
 require "sanitize"
 require "loofah"
 require "rails-html-sanitizer"
+require "json"
 
 TESTDATA = File.expand_path("../testdata", __dir__)
 
@@ -238,7 +240,7 @@ def main(argv)
     ["books without `</li>` `</p>`", books.gsub("</li>", "").gsub("</p>", "")]
   ]
 
-  sections = (argv[1] || "parse,scrape,markdown,sanitize").split(",")
+  sections = (argv[1] || "parse,scrape,markdown,sanitize,jsonld").split(",")
   parse_and_scrape = sections.include?("parse") || sections.include?("scrape")
   if parse_and_scrape
     require "oga" # only there: its native part needs a C toolchain on Windows
@@ -260,6 +262,72 @@ def main(argv)
   bench_scrape(seconds, books, quotes) if sections.include?("scrape")
   bench_markdown(seconds, pages) if sections.include?("markdown")
   bench_sanitize(seconds, [["a comment, #{COMMENT.bytesize} B", COMMENT]] + pages.first(3)) if sections.include?("sanitize")
+  bench_json_ld(seconds, [["laptops + JSON-LD", with_json_ld(laptops)], ["books + JSON-LD", with_json_ld(books)]]) if sections.include?("jsonld")
+end
+
+# The page with the JSON-LD a shop writes: a "@graph" with the organization, the site and the breadcrumbs, and an
+# ItemList of the products of the page (names, links, images and prices read from the page itself).
+def with_json_ld(page)
+  doc = FastHtmlParser.parse(page, "https://shop.example.com/catalog/")
+  products = doc.css("article.product_pod, div.thumbnail").map.with_index(1) do |pod, i|
+    link = pod.css_first("h3 a, a.title")
+    {
+      "@type" => "ListItem", "position" => i,
+      "item" => {
+        "@type" => "Product", "name" => link.attr("title"), "url" => link.attr("href"),
+        "image" => pod.css_first("img").attr("src"),
+        "offers" => { "@type" => "Offer", "price" => pod.css_first(".price_color, .price").text.delete("^0-9.").to_f,
+                      "priceCurrency" => "GBP", "availability" => "https://schema.org/InStock" }
+      }
+    }
+  end
+  graph = {
+    "@context" => "https://schema.org",
+    "@graph" => [
+      { "@type" => "Organization", "@id" => "https://shop.example.com/#org", "name" => "Shop & Co", "url" => "https://shop.example.com/",
+        "logo" => { "@type" => "ImageObject", "url" => "https://shop.example.com/logo.png" } },
+      { "@type" => "WebSite", "@id" => "https://shop.example.com/#website", "url" => "https://shop.example.com/",
+        "publisher" => { "@id" => "https://shop.example.com/#org" } },
+      { "@type" => "BreadcrumbList", "itemListElement" => [
+        { "@type" => "ListItem", "position" => 1, "name" => "Home", "item" => "https://shop.example.com/" },
+        { "@type" => "ListItem", "position" => 2, "name" => "Catalog", "item" => "https://shop.example.com/catalog/" }
+      ] }
+    ]
+  }
+  list = { "@context" => "https://schema.org", "@type" => "ItemList", "itemListElement" => products }
+  blocks = [graph, list].map { |b| "<script type=\"application/ld+json\">\n#{JSON.pretty_generate(b)}\n</script>\n" }.join
+  page.sub("</head>", "#{blocks}</head>")
+end
+
+JSON_LD = {
+  "fasthtmlparser" => ->(p) { FastHtmlParser.parse(p, "https://shop.example.com/catalog/").json_ld.items },
+  "Nokogiri HTML4 + JSON.parse" => lambda { |p|
+    Nokogiri::HTML4(p).css('script[type="application/ld+json"]').map { |s| JSON.parse(s.text) }
+  },
+  "Nokogiri HTML5 + JSON.parse" => lambda { |p|
+    Nokogiri::HTML5(p).css('script[type="application/ld+json"]').map { |s| JSON.parse(s.text) }
+  }
+}.freeze
+
+def bench_json_ld(seconds, pages)
+  puts
+  puts "Read the JSON-LD of a page (parse + find the blocks + read them; time, and memory allocated per call):"
+  puts
+  puts "| Page | #{JSON_LD.keys.join(' | ')} |"
+  puts "|---|#{'---:|' * JSON_LD.size}"
+  pages.each do |label, page|
+    items = FastHtmlParser.parse(page).json_ld
+    raise "#{label}: JSON-LD not read" unless items.errors.empty? && items.items.size == 4 && items.find_all("Product").size >= 6
+
+    JSON_LD.each { |name, read| raise "#{label}: #{name} reads nothing" if read.call(page).size != 2 && name != "fasthtmlparser" }
+    times = JSON_LD.values.map { |read| measure(seconds) { read.call(page) } }
+    memory = JSON_LD.values.map { |read| allocated_kb { read.call(page) } }
+    cells = times.zip(memory).each_with_index.map do |(t, kb), i|
+      ratio = i.zero? ? "" : format(" (%.1fx)", t / times[0])
+      "#{fmt(t)}#{ratio}, #{fmt_kb(kb)}"
+    end
+    puts "| #{label}, #{page.bytesize / 1024} KB | #{cells.join(' | ')} |"
+  end
 end
 
 def bench_parse(seconds, pages)

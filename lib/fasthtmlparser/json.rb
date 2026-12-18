@@ -244,7 +244,8 @@ module FastHtmlParser
     # @api private
     class Reader
       def initialize(text, max_depth)
-        @s = StringScanner.new(text.b)
+        @src = text.b
+        @s = StringScanner.new(@src)
         @max_depth = max_depth
       end
 
@@ -263,28 +264,33 @@ module FastHtmlParser
         raise Error.new(message, @s.pos)
       end
 
+      def peek
+        @src.getbyte(@s.pos)
+      end
+
       def skip_space
-        loop do
+        while true # rubocop:disable Style/InfiniteLoop
           @s.skip(WS)
-          return unless @s.peek(1) == "/"
+          return unless @src.getbyte(@s.pos) == 47 # '/'
 
           start = @s.pos
           fail!("'/' is invalid after a value or at the start of a token.") unless @s.skip(COMMENT)
           # a // comment ends at a line break; U+2028 and U+2029 in it are refused
-          comment = @s.string.byteslice(start, @s.pos - start)
-          fail!("Unexpected line separator in a comment.") if comment.start_with?("//") && LINE_SEPARATOR.match?(comment)
+          if @src.getbyte(start + 1) == 47 && LINE_SEPARATOR.match?(@src.byteslice(start, @s.pos - start))
+            fail!("Unexpected line separator in a comment.")
+          end
         end
       end
 
       def value(depth)
-        case @s.peek(1)
-        when "{" then object(depth)
-        when "[" then array(depth)
-        when "\"" then string
-        when "t" then literal("true", true)
-        when "f" then literal("false", false)
-        when "n" then literal("null", nil)
-        when "-", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9" then number
+        case peek
+        when 123 then object(depth) # {
+        when 91 then array(depth) # [
+        when 34 then string
+        when 116 then literal("true", true)
+        when 102 then literal("false", false)
+        when 110 then literal("null", nil)
+        when 45, 48..57 then number
         else fail!("Invalid start of a value.")
         end
       end
@@ -295,13 +301,14 @@ module FastHtmlParser
       end
 
       def number
-        text = @s.scan(NUMBER)
-        fail!("Invalid number.") if text.nil? || !@s.match?(NUMBER_END)
-        JsonNumber.new(text.force_encoding(Encoding::UTF_8).freeze)
+        start = @s.pos
+        n = @s.skip(NUMBER)
+        fail!("Invalid number.") if n.nil? || !@s.match?(NUMBER_END)
+        JsonNumber.new(@src.byteslice(start, n).force_encoding(Encoding::UTF_8).freeze)
       end
 
       def string
-        fail!("Invalid string.") unless @s.scan(STRING)
+        fail!("Invalid string.") unless @s.skip(STRING)
         raw = @s[1]
         raw = Json.unescape(raw) if raw.include?("\\")
         raw.force_encoding(Encoding::UTF_8)
@@ -312,23 +319,34 @@ module FastHtmlParser
         @s.pos += 1
         pairs = []
         skip_space
-        return JsonObject.new(pairs) if @s.skip(/\}/)
+        if peek == 125
+          @s.pos += 1
+          return JsonObject.new(pairs)
+        end
 
-        loop do
-          fail!("Expected a property name.") unless @s.peek(1) == "\""
+        while true # rubocop:disable Style/InfiniteLoop
+          fail!("Expected a property name.") unless peek == 34
           name = string
           @s.skip(WS) # no comment between a name and its ':'
-          fail!("Expected ':' after a property name.") unless @s.skip(/:/)
+          fail!("Expected ':' after a property name.") unless peek == 58
+          @s.pos += 1
           skip_space
           fail!("Expected a value.") if @s.eos?
           pairs << [name, value(depth + 1)]
           skip_space
-          if @s.skip(/,/)
+          c = peek
+          fail!("Expected ',' or a closing bracket.") if c.nil?
+          @s.pos += 1
+          if c == 44 # ,
             skip_space
-            break if @s.skip(/\}/) # a trailing comma
-          elsif @s.skip(/\}/)
+            if peek == 125 # a trailing comma
+              @s.pos += 1
+              break
+            end
+          elsif c == 125
             break
           else
+            @s.pos -= 1
             fail!("Expected ',' or '}' after a property value.")
           end
         end
@@ -340,18 +358,28 @@ module FastHtmlParser
         @s.pos += 1
         list = []
         skip_space
-        return list if @s.skip(/\]/)
+        if peek == 93
+          @s.pos += 1
+          return list
+        end
 
-        loop do
-          fail!("Expected a value.") if @s.eos? || @s.peek(1) == ","
+        while true # rubocop:disable Style/InfiniteLoop
+          fail!("Expected a value.") if @s.eos? || peek == 44
           list << value(depth + 1)
           skip_space
-          if @s.skip(/,/)
+          c = peek
+          fail!("Expected ',' or a closing bracket.") if c.nil?
+          @s.pos += 1
+          if c == 44
             skip_space
-            break if @s.skip(/\]/) # a trailing comma
-          elsif @s.skip(/\]/)
+            if peek == 93 # a trailing comma
+              @s.pos += 1
+              break
+            end
+          elsif c == 93
             break
           else
+            @s.pos -= 1
             fail!("Expected ',' or ']' after a value.")
           end
         end

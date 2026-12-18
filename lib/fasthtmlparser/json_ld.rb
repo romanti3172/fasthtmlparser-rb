@@ -556,7 +556,7 @@ module FastHtmlParser
       !type.ascii_only? && StructuredItem.fold(type) == LD_JSON
     end
 
-    TRIM_END = /[ \t\r\n;,]+\z/n
+    TRIM_END_BYTES = [32, 9, 13, 10, 59, 44].freeze # " \t\r\n;,"
 
     # The block without what wraps the JSON: spaces, <!-- -->, CDATA, a trailing ';' or ','.
     def clean(text)
@@ -568,7 +568,9 @@ module FastHtmlParser
         text = text.byteslice(9, text.bytesize - 9) if text.start_with?("<![CDATA[")
         text = text.byteslice(0, text.bytesize - 3) if text.end_with?("]]>")
         # "//<![CDATA[" and "//]]>" are comments, which the reader skips
-        text = text.sub(TRIM_END, "") if TRIM_END.match?(text)
+        e = text.bytesize
+        e -= 1 while e.positive? && TRIM_END_BYTES.include?(text.getbyte(e - 1))
+        text = text.byteslice(0, e) if e < text.bytesize
         return text if text.bytesize == length
       end
     end
