@@ -31,3 +31,14 @@ Scrape a page (parse + extract the records):
 | quotes, Nokogiri HTML4 CSS | 1.32 ms |
 | quotes, Nokogiri HTML5 CSS | 1.55 ms |
 | quotes, Oga CSS | 4.66 ms |
+
+`bundle exec ruby bench.rb 2 markdown` (Ruby 4.0.9, x64-mingw-ucrt, no JIT; Nokogiri 1.19.7, libxml2 2.13.9,
+reverse_markdown 3.1.0):
+
+Convert a page to Markdown (parse + convert; time, and memory allocated per call):
+
+| Page | fasthtmlparser | reverse_markdown |
+|---|---:|---:|
+| quotes, 11 KB | 1.89 ms, 95 KB | 5.07 ms (3x), 721 KB |
+| laptops, 38 KB | 3.85 ms, 193 KB | 8.45 ms (2x), 1.5 MB |
+| books, 51 KB | 5.35 ms, 223 KB | 13.67 ms (3x), 2.1 MB |

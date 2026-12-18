@@ -270,7 +270,8 @@ def bench_markdown(seconds, pages)
   puts
   puts "| Page | #{MARKDOWN.keys.join(' | ')} |"
   puts "|---|#{'---:|' * MARKDOWN.size}"
-  pages.first(4).each do |label, page|
+  # not "books x10": Nokogiri keeps only the first of ten <html> documents, so reverse_markdown converts a tenth of it
+  pages.first(3).each do |label, page|
     raise "#{label}: no Markdown" if MARKDOWN.values.any? { |convert| convert.call(page).strip.empty? }
 
     times = MARKDOWN.values.map { |convert| measure(seconds) { convert.call(page) } }

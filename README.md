@@ -259,6 +259,18 @@ Scrape a page: parse and extract the records. Books: 20 × title, price, rating;
 A pure-Ruby parser that keeps only positions parses about as fast as libxml2 and 2x faster than gumbo; extracting the
 records is where it wins, because nothing is built that is not asked for. The full output is in `bench-results.md`.
 
+Convert a page to Markdown (`bundle exec ruby bench.rb 2 markdown`): parse and convert, against
+[reverse_markdown](https://github.com/xijo/reverse_markdown) 3.1 (`github_flavored: true`), which converts a Nokogiri
+document; time per call, and memory allocated per call (Ruby objects and malloc, GC off).
+
+| Page | fasthtmlparser | reverse_markdown |
+|---|---:|---:|
+| quotes, 11 KB | **1.89 ms**, 95 KB | 5.07 ms (2.7x), 721 KB (7.6x) |
+| laptops, 38 KB | **3.85 ms**, 193 KB | 8.45 ms (2.2x), 1.5 MB (8x) |
+| books, 51 KB | **5.35 ms**, 223 KB | 13.67 ms (2.6x), 2.1 MB (9.6x) |
+
+With YJIT (the CI runner, Ubuntu, Ruby 4.0, short measurements): 1.0 / 2.4 / 2.8 ms against 2.9 / 5.9 / 9.4 ms.
+
 ## Development
 
 ```
