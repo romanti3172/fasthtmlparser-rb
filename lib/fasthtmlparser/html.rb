@@ -29,6 +29,15 @@ module FastHtmlParser
       HtmlDocument.parse(html.to_s).markdown(links: links, images: images)
     end
 
+    # An HTML fragment made safe, as HtmlDocument#sanitize gives it; nil for nil, "" for "". Links stay as written: to
+    # make them absolute, parse the page with its URL and call sanitize on the document.
+    def sanitize(html, options = nil, **changes)
+      return nil if html.nil?
+      return +"" if html.to_s.empty?
+
+      HtmlDocument.parse(html.to_s).sanitize(options, **changes)
+    end
+
     # Decodes the HTML character references in text (&amp;amp;, &amp;#169;, ...); CR LF and a lone CR become LF.
     def decode(text)
       Chars.u(Decode.decode(text.to_s.b, false))

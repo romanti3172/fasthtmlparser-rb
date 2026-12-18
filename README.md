@@ -183,6 +183,35 @@ FastHtmlParser::Html.to_markdown("<h2>Title</h2><p>Some <b>bold</b> text</p>") #
   line break at its start or end, and is `""` when nothing is shown (`Html.to_markdown` gives `nil` for `nil` or
   `""`).
 
+## Sanitizing HTML
+
+`sanitize` makes untrusted HTML (comments, posts, e-mails, scraped pages) safe to put in a page. The output is byte for
+byte that of `Sanitize()` in the .NET version.
+
+```ruby
+FastHtmlParser::Html.sanitize('<p onclick="steal()">Hi <script>alert(1)</script></p>')   # "<p>Hi </p>"
+
+options = FastHtmlParser::SanitizeOptions.new(link_rel: "nofollow noopener")   # every link gets this rel
+options.allowed_attributes.delete("style")
+options.allowed_tags << "iframe"                                               # video embeds
+options.removed_with_content.delete("iframe")
+FastHtmlParser.parse(html, "https://example.com/post/1").sanitize(options)     # relative links made absolute
+
+doc.sanitize(link_rel: "nofollow")                   # keywords change single options for one call
+doc.css_first("article").sanitize                    # one part of the page
+```
+
+- Only the allowed tags, attributes, URL schemes (`http`, `https`, `mailto`, `tel`, relative) and CSS properties with
+  plain values are kept. Every set of `SanitizeOptions` (`allowed_tags`, `allowed_attributes`, `url_attributes`,
+  `allowed_schemes`, `allowed_css_properties`, `removed_with_content`; names compared ignoring case) can be changed,
+  and so can `allow_data_attributes`, `allow_data_images`, `absolute_urls` and `link_rel`. A tag that is not allowed
+  is left out and its text stays; `script`, `style`, form controls, frames and media go with their content.
+- Never kept, whatever the options say: event handlers, `srcdoc`, `script`, `style`, `template`, `svg`, `math`. Hidden
+  schemes (`JaVaScRiPt:`, entities, control characters) are found; CSS with `url(` or `expression` is dropped.
+- The result is written anew: lower-case tags, attributes in double quotes, every text and value escaped, every element
+  closed. Sanitizing it again changes nothing. Linear time on any markup (100,000 nested or unclosed tags: see
+  `test/sanitize_hardening_test.rb`). `Html.sanitize` has no page URL and gives `nil` for `nil`, `""` for `""`.
+
 ## Strings and positions
 
 The page is read as UTF-8 bytes, whatever the encoding of the String you pass (the string itself is not changed), and
@@ -223,6 +252,10 @@ page cut off, and copies saved with CR LF and with a lone CR.
   `main`, `table`, lists, quotes, `pre`, `form`, `p`) with and without links: all 613 pages byte for byte. The unit
   tests of the .NET Markdown (`test/markdown_test.rb`, 121 cases) and the Markdown that .NET saves next to the 14 test
   pages pass as well.
+- `test_sanitize_*` in the same file: `sanitize` of every page with the default options and with the two option sets of
+  the .NET tool (every set and switch changed), `Html.sanitize` of the source, and `sanitize` of up to six blocks of
+  each page: all 613 pages byte for byte. The XSS vectors and other unit tests of the .NET sanitizer pass as well
+  (`test/sanitize_test.rb`), with random broken markup checked for allowed output and idempotence.
 
 All pass on Ruby 3.2 and 4.0, with one documented exception: on the page nested 600 levels deep, where the .NET result
 depends on the order of an unstable sort.
@@ -270,6 +303,17 @@ document; time per call, and memory allocated per call (Ruby objects and malloc,
 | books, 51 KB | **5.35 ms**, 223 KB | 13.67 ms (2.6x), 2.1 MB (9.6x) |
 
 With YJIT (the CI runner, Ubuntu, Ruby 4.0, short measurements): 1.0 / 2.4 / 2.8 ms against 2.9 / 5.9 / 9.4 ms.
+
+Sanitize untrusted HTML (`bundle exec ruby bench.rb 2 sanitize`): parse and sanitize, against the
+[sanitize](https://github.com/rgrove/sanitize) gem 7.0 (`Sanitize::Config::RELAXED`), Loofah 2.25 (`:prune`) and
+rails-html-sanitizer 1.7 (`SafeListSanitizer`), each with its own default rules; time and memory allocated per call.
+
+| Input | fasthtmlparser | sanitize (RELAXED) | Loofah (:prune) | rails-html-sanitizer |
+|---|---:|---:|---:|---:|
+| a comment, 555 B | **282 μs**, 18 KB | 1.28 ms (5x), 196 KB | 1.27 ms (4x), 178 KB | 1.15 ms (4x), 194 KB |
+| quotes, 11 KB | **2.77 ms**, 129 KB | 10.09 ms (4x), 1015 KB | 13.19 ms (5x), 1.2 MB | 11.26 ms (4x), 1.2 MB |
+| laptops, 38 KB | **6.19 ms**, 302 KB | 21.53 ms (3x), 2.3 MB | 29.75 ms (5x), 3.4 MB | 25.38 ms (4x), 3.3 MB |
+| books, 51 KB | **7.87 ms**, 369 KB | 29.53 ms (4x), 2.9 MB | 37.22 ms (5x), 3.5 MB | 40.84 ms (5x), 4.0 MB |
 
 ## Development
 

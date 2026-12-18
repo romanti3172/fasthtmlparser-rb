@@ -3,7 +3,8 @@
 module FastHtmlParser
   # @api private A parsed URL (net/url's URL); every string is binary.
   class Url
-    attr_accessor :scheme, :opaque, :user, :host, :path, :raw_path, :force_query, :raw_query, :fragment, :raw_fragment
+    attr_accessor :scheme, :opaque, :user, :host, :path, :raw_path, :force_query, :raw_query, :fragment, :raw_fragment,
+                  :force_fragment
 
     def initialize
       @scheme = Chars::EMPTY
@@ -16,6 +17,7 @@ module FastHtmlParser
       @raw_query = Chars::EMPTY
       @fragment = Chars::EMPTY # decoded
       @raw_fragment = Chars::EMPTY
+      @force_fragment = false # a '#' with nothing after it: System.Uri keeps it ("page#")
     end
   end
 
@@ -249,6 +251,7 @@ module FastHtmlParser
         frag = raw_url.byteslice(hash + 1, raw_url.bytesize - hash - 1)
         u.fragment = unescape(frag, MODE_FRAGMENT)
         u.raw_fragment = escape(u.fragment, MODE_FRAGMENT) == frag ? Chars::EMPTY : frag
+        u.force_fragment = frag.empty?
       end
       u
     end
@@ -356,7 +359,7 @@ module FastHtmlParser
       end
       if ref.path.empty? && !ref.force_query && ref.raw_query.empty?
         url.raw_query = base.raw_query
-        if ref.fragment.empty?
+        if ref.fragment.empty? && !ref.force_fragment
           url.fragment = base.fragment
           url.raw_fragment = base.raw_fragment
         end
@@ -447,7 +450,7 @@ module FastHtmlParser
         b << u.opaque
       end
       b << "?" << unescape_for_display(u.raw_query) if !u.raw_query.empty? || u.force_query
-      b << "#" << unescape_for_display(escaped_fragment(u)) unless u.fragment.empty?
+      b << "#" << unescape_for_display(escaped_fragment(u)) unless u.fragment.empty? && !u.force_fragment
       Chars.scrub(b)
     end
 
@@ -478,6 +481,11 @@ module FastHtmlParser
       link = Decode.needs_decoding?(raw) ? Decode.decode(raw, true) : raw
       return link if base.nil?
 
+      resolve_link(link, base)
+    end
+
+    # A link (character references already decoded) made absolute against the parsed page URL base.
+    def resolve_link(link, base)
       # System.Uri keeps control chars (a tab, a line break written as "&#10;") where net/url refuses the URL: they
       # stand in for themselves as private-use chars, which a path keeps as they are.
       protect = CONTROL.match?(link) && !link.include?(PROTECTED_LEAD)

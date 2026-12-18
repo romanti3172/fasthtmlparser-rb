@@ -1,17 +1,21 @@
 # frozen_string_literal: true
 
 # Benchmarks of fasthtmlparser against Nokogiri (libxml2's HTML4 parser and the HTML5 parser gumbo) and Oga: parsing
-# pages, scraping records (parse + extract), and converting a page to Markdown against reverse_markdown (on
-# Nokogiri). Every scraper is first checked to return exactly the same records.
+# pages, scraping records (parse + extract), converting a page to Markdown against reverse_markdown (on Nokogiri), and
+# sanitizing untrusted HTML against the sanitize gem (Sanitize::Config::RELAXED), Loofah and rails-html-sanitizer (all
+# on Nokogiri). Every scraper is first checked to return exactly the same records.
 #
 #   bundle install          (in this folder)
-#   bundle exec ruby bench.rb [seconds per measurement, default 2] [sections, default parse,scrape,markdown]
+#   bundle exec ruby bench.rb [seconds per measurement, default 2] [sections, default parse,scrape,markdown,sanitize]
 #
 # The library itself is loaded from ../lib (the Gemfile points there), so the benchmark always runs the working copy.
 
 require "fasthtmlparser"
 require "nokogiri"
 require "reverse_markdown"
+require "sanitize"
+require "loofah"
+require "rails-html-sanitizer"
 
 TESTDATA = File.expand_path("../testdata", __dir__)
 
@@ -180,6 +184,25 @@ MARKDOWN = {
   "reverse_markdown" => ->(p) { ReverseMarkdown.convert(p, unknown_tags: :bypass, github_flavored: true) }
 }.freeze
 
+# From the HTML string to the sanitized HTML string, parsing included. Each with its own rules (which tags and
+# attributes it keeps differs a little), all with their usual setting for untrusted HTML.
+RAILS_SANITIZER = Rails::HTML5::SafeListSanitizer.new
+SANITIZERS = {
+  "fasthtmlparser" => ->(p) { FastHtmlParser::Html.sanitize(p) },
+  "sanitize (RELAXED)" => ->(p) { Sanitize.fragment(p, Sanitize::Config::RELAXED) },
+  "Loofah (:prune)" => ->(p) { Loofah.html5_fragment(p).scrub!(:prune).to_s },
+  "rails-html-sanitizer" => ->(p) { RAILS_SANITIZER.sanitize(p) }
+}.freeze
+
+# A comment as a user might post it, with a few of the usual attacks in it.
+COMMENT = <<~HTML
+  <p>Thanks for the <b>great</b> article! I tried the <a href="https://example.com/docs?a=1&amp;b=2" title="docs">examples</a>
+  and they work.</p><ul><li>One <i>thing</i>:</li><li>the <code>sanitize</code> call <img src=x onerror=alert(1)></li></ul>
+  <blockquote style="color:red;background:url(javascript:alert(1))">Quote <script>alert(1)</script></blockquote>
+  <p onclick="steal()">See <a href="javascript:alert(1)">this</a> and <a href="/local/page">that</a>.
+  <table><tr><td>a<td>b</table><iframe src="https://evil.example/"></iframe><p>Bye &copy; 2026</p>
+HTML
+
 PARSERS = {
   "fasthtmlparser" => ->(p) { FastHtmlParser.parse(p) },
   "Nokogiri HTML4" => ->(p) { Nokogiri::HTML4(p) },
@@ -215,7 +238,7 @@ def main(argv)
     ["books without `</li>` `</p>`", books.gsub("</li>", "").gsub("</p>", "")]
   ]
 
-  sections = (argv[1] || "parse,scrape,markdown").split(",")
+  sections = (argv[1] || "parse,scrape,markdown,sanitize").split(",")
   parse_and_scrape = sections.include?("parse") || sections.include?("scrape")
   if parse_and_scrape
     require "oga" # only there: its native part needs a C toolchain on Windows
@@ -227,13 +250,16 @@ def main(argv)
   jit = defined?(RubyVM::YJIT) && RubyVM::YJIT.enabled? ? "YJIT on" : "no JIT"
   puts "Ruby #{RUBY_VERSION} (#{RUBY_PLATFORM}, #{jit}), Nokogiri #{Nokogiri::VERSION} " \
        "(libxml2 #{Nokogiri::VERSION_INFO.dig('libxml', 'loaded')})" \
-       "#{", Oga #{Oga::VERSION}" if parse_and_scrape}, reverse_markdown #{Gem.loaded_specs['reverse_markdown'].version}; " \
+       "#{", Oga #{Oga::VERSION}" if parse_and_scrape}, reverse_markdown #{Gem.loaded_specs['reverse_markdown'].version}, " \
+       "sanitize #{Sanitize::VERSION}, Loofah #{Loofah::VERSION}, " \
+       "rails-html-sanitizer #{Gem.loaded_specs['rails-html-sanitizer'].version}; " \
        "median time per call"
   puts
 
   bench_parse(seconds, pages) if sections.include?("parse")
   bench_scrape(seconds, books, quotes) if sections.include?("scrape")
   bench_markdown(seconds, pages) if sections.include?("markdown")
+  bench_sanitize(seconds, [["a comment, #{COMMENT.bytesize} B", COMMENT]] + pages.first(3)) if sections.include?("sanitize")
 end
 
 def bench_parse(seconds, pages)
@@ -276,6 +302,29 @@ def bench_markdown(seconds, pages)
 
     times = MARKDOWN.values.map { |convert| measure(seconds) { convert.call(page) } }
     memory = MARKDOWN.values.map { |convert| allocated_kb { convert.call(page) } }
+    cells = times.zip(memory).each_with_index.map do |(t, kb), i|
+      ratio = i.zero? ? "" : format(" (%.0fx)", t / times[0])
+      "#{fmt(t)}#{ratio}, #{fmt_kb(kb)}"
+    end
+    puts "| #{label} | #{cells.join(' | ')} |"
+  end
+end
+
+def bench_sanitize(seconds, pages)
+  puts
+  puts "Sanitize untrusted HTML (parse + sanitize; time, and memory allocated per call):"
+  puts
+  puts "| Input | #{SANITIZERS.keys.join(' | ')} |"
+  puts "|---|#{'---:|' * SANITIZERS.size}"
+  pages.each do |label, page|
+    SANITIZERS.each do |name, sanitize|
+      out = sanitize.call(page)
+      raise "#{label}: #{name} gives nothing" if out.strip.empty?
+      raise "#{label}: #{name} keeps a script" if out.match?(/<script|onerror|javascript:/i)
+    end
+
+    times = SANITIZERS.values.map { |sanitize| measure(seconds) { sanitize.call(page) } }
+    memory = SANITIZERS.values.map { |sanitize| allocated_kb { sanitize.call(page) } }
     cells = times.zip(memory).each_with_index.map do |(t, kb), i|
       ratio = i.zero? ? "" : format(" (%.0fx)", t / times[0])
       "#{fmt(t)}#{ratio}, #{fmt_kb(kb)}"
