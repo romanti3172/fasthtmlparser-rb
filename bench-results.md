@@ -54,3 +54,11 @@ Sanitize untrusted HTML (parse + sanitize; time, and memory allocated per call):
 | quotes, 11 KB | 2.77 ms, 129 KB | 10.09 ms (4x), 1015 KB | 13.19 ms (5x), 1.2 MB | 11.26 ms (4x), 1.2 MB |
 | laptops, 38 KB | 6.19 ms, 302 KB | 21.53 ms (3x), 2.3 MB | 29.75 ms (5x), 3.4 MB | 25.38 ms (4x), 3.3 MB |
 | books, 51 KB | 7.87 ms, 369 KB | 29.53 ms (4x), 2.9 MB | 37.22 ms (5x), 3.5 MB | 40.84 ms (5x), 4.0 MB |
+
+Read the JSON-LD of a page (parse + find the blocks + read them; time, and memory allocated per call; `bench.rb 2
+jsonld`, other work running on the machine):
+
+| Page | fasthtmlparser | Nokogiri HTML4 + JSON.parse | Nokogiri HTML5 + JSON.parse |
+|---|---:|---:|---:|
+| laptops + JSON-LD, 41 KB | 2.66 ms, 115 KB | 3.25 ms (1.2x), 398 KB | 4.53 ms (1.7x), 386 KB |
+| books + JSON-LD, 63 KB | 3.86 ms, 167 KB | 3.10 ms (0.8x), 383 KB | 5.66 ms (1.5x), 377 KB |

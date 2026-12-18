@@ -372,6 +372,21 @@ rails-html-sanitizer 1.7 (`SafeListSanitizer`), each with its own default rules;
 | laptops, 38 KB | **6.19 ms**, 302 KB | 21.53 ms (3x), 2.3 MB | 29.75 ms (5x), 3.4 MB | 25.38 ms (4x), 3.3 MB |
 | books, 51 KB | **7.87 ms**, 369 KB | 29.53 ms (4x), 2.9 MB | 37.22 ms (5x), 3.5 MB | 40.84 ms (5x), 4.0 MB |
 
+Read the JSON-LD of a page (`bundle exec ruby bench.rb 2 jsonld`): parse, find the blocks and read them, against
+Nokogiri (HTML4 and HTML5) + `JSON.parse` of the blocks' text. The pages are the bench pages with the JSON-LD a shop
+writes (a `"@graph"` with the organization, the site and the breadcrumbs, and an `ItemList` of the page's products,
+pretty-printed): 3.5 KB of JSON on laptops, 11 KB on books. Time and memory allocated per call; measured while other
+work was running on the machine, so the times are rough.
+
+| Page | fasthtmlparser | Nokogiri HTML4 + JSON.parse | Nokogiri HTML5 + JSON.parse |
+|---|---:|---:|---:|
+| laptops + JSON-LD, 41 KB | **2.66 ms**, 115 KB | 3.25 ms (1.2x), 398 KB | 4.53 ms (1.7x), 386 KB |
+| books + JSON-LD, 63 KB | 3.86 ms, 167 KB | **3.10 ms** (0.8x), 383 KB | 5.66 ms (1.5x), 377 KB |
+
+`json_ld` also repairs broken blocks, opens `"@graph"`, keeps the numbers as written and makes the items; its JSON
+reader is pure Ruby (about 1 ms for the 11 KB of books, where the C extension of `JSON.parse` takes 0.05 ms), so the
+more JSON a page has, the closer libxml2 + `JSON.parse` comes. It allocates less than half the memory of either.
+
 ## Development
 
 ```
