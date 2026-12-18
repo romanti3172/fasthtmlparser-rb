@@ -5,5 +5,12 @@ source "https://rubygems.org"
 
 gem "fasthtmlparser", path: ".."
 gem "nokogiri", "~> 1.19"
-gem "oga", "~> 3.5"
 gem "reverse_markdown", "~> 3.0"
+gem "sanitize", "~> 7.0"
+gem "loofah", "~> 2.24"
+gem "rails-html-sanitizer", "~> 1.6"
+
+# only for the parse and scrape sections; its native part needs a C toolchain (on Windows: BUNDLE_WITHOUT=oga)
+group :oga do
+  gem "oga", "~> 3.5"
+end

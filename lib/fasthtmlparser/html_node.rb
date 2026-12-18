@@ -283,6 +283,14 @@ module FastHtmlParser
       MarkdownConverter.convert_node(self, links, images)
     end
 
+    # ----- Sanitize -----
+
+    # The tag with its content, sanitized: the tag itself is kept only when it is allowed (a body gives its content).
+    # Options as HtmlDocument#sanitize.
+    def sanitize(options = nil, **changes)
+      SanitizerWriter.sanitize_node(self, SanitizeOptions.resolve(options, changes))
+    end
+
     # The link a browser follows: href decoded and made absolute against the page URL; an empty or missing href gives
     # the page URL.
     def href

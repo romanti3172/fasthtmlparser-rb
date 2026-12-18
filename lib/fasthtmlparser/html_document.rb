@@ -174,6 +174,14 @@ module FastHtmlParser
       MarkdownConverter.convert_document(self, links, images)
     end
 
+    # The whole page made safe to put in a page (comments, posts, e-mails, scraped content): only the allowed tags,
+    # attributes, URL schemes and CSS properties are kept, written anew (see SanitizeOptions and README, "Sanitizing
+    # HTML"). With a page URL relative links and images are made absolute. options: a SanitizeOptions (default: the
+    # defaults); keywords change single options of it for this call (link_rel: "nofollow", absolute_urls: false, ...).
+    def sanitize(options = nil, **changes)
+      SanitizerWriter.sanitize_document(self, SanitizeOptions.resolve(options, changes))
+    end
+
     # The tags that match a CSS selector (as querySelectorAll). Raises CssSelectorError on an invalid selector.
     def css(selector)
       CssQuery.cached(selector).all(self)
