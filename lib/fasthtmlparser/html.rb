@@ -46,6 +46,21 @@ module FastHtmlParser
       HtmlDocument.parse(html.to_s, url.to_s).json_ld
     end
 
+    # The article of a page, as HtmlDocument#article gives it; with the page URL, its links and images are absolute.
+    # nil for nil, "" and a page in which no text was found.
+    def article(html, url = "")
+      return nil if html.nil? || html.to_s.empty?
+
+      HtmlDocument.parse(html.to_s, url.to_s).article
+    end
+
+    # Whether a page probably has an article to take, as HtmlDocument#probably_readable? tells; false for nil and "".
+    def probably_readable?(html, min_content_length: 140, min_score: 20)
+      return false if html.nil? || html.to_s.empty?
+
+      HtmlDocument.parse(html.to_s).probably_readable?(min_content_length: min_content_length, min_score: min_score)
+    end
+
     # Decodes the HTML character references in text (&amp;amp;, &amp;#169;, ...); CR LF and a lone CR become LF.
     def decode(text)
       Chars.u(Decode.decode(text.to_s.b, false))

@@ -190,6 +190,24 @@ module FastHtmlParser
       JsonLdReader.read(self)
     end
 
+    # The main content of the page by the method of Mozilla's Readability (the reader view of Firefox): the article
+    # without the menus, sidebars, comments, ads and footers around it, with its title, author, date, excerpt, site
+    # and image, as a ReadableArticle; nil for a page in which no text was found. The page is not changed: the parts
+    # that are not the article are marked in the tag list, and the article is written as clean HTML by the sanitizer.
+    # With a page URL its links and images are absolute. See README, "Article extraction".
+    def article
+      ArticleExtractor.extract(self)
+    end
+
+    # A quick test of whether the page has an article to take: enough paragraphs of text that are shown and are not
+    # in parts that look like sidebars or comments (Readability's isProbablyReaderable). Much faster than article:
+    # use it to pass over lists, search results and other pages without an article. A paragraph counts when it has at
+    # least min_content_length chars of text; the page is readable when the paragraphs give more than min_score, each
+    # one the square root of its length less min_content_length.
+    def probably_readable?(min_content_length: 140, min_score: 20)
+      ArticleExtractor.probably_readable?(self, min_content_length, min_score)
+    end
+
     # The tags that match a CSS selector (as querySelectorAll). Raises CssSelectorError on an invalid selector.
     def css(selector)
       CssQuery.cached(selector).all(self)

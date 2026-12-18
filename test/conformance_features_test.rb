@@ -40,6 +40,41 @@ class ConformanceFeaturesTest < Minitest::Test
     define_method("test_json_ld_#{set}_#{name}") do
       check_json_ld(input, expected)
     end
+    define_method("test_article_#{set}_#{name}") do
+      check_article(File.binread(input), PAGE_URL, expected)
+    end
+  end
+
+  # Article() on the 130 test pages of Mozilla Readability (github.com/mozilla/readability, test/test-pages; Apache
+  # License 2.0), which are not in this repository: clone it and set FHP_READABILITY_PAGES to its test/test-pages
+  # folder (CI does). The expected results are in testdata/features/expected-articles.
+  ARTICLE_URL = "http://fakehost/test/page.html" # as in tools/conformance/Features.cs
+  READABILITY_PAGES = ENV.fetch("FHP_READABILITY_PAGES", "")
+
+  if READABILITY_PAGES.empty? || !Dir.exist?(READABILITY_PAGES)
+    def test_mozilla_pages
+      skip "FHP_READABILITY_PAGES is not set: see the comment of this test"
+    end
+  else
+    EXPECTED_ARTICLES = Dir.glob(File.join(ROOT, "features/expected-articles", "*.json")).sort.freeze
+
+    def test_mozilla_pages_present
+      assert_equal 130, EXPECTED_ARTICLES.size
+      missing = EXPECTED_ARTICLES.reject do |f|
+        File.exist?(File.join(READABILITY_PAGES, File.basename(f, ".json"), "source.html"))
+      end
+      assert_empty missing, "pages not in #{READABILITY_PAGES}"
+    end
+
+    EXPECTED_ARTICLES.each do |expected|
+      name = File.basename(expected, ".json")
+      define_method("test_mozilla_article_#{name}") do
+        source = File.join(READABILITY_PAGES, name, "source.html")
+        skip "#{source} is missing" unless File.exist?(source)
+
+        check_article(File.binread(source), ARTICLE_URL, expected)
+      end
+    end
   end
 
   # The scopes of the Markdown data: the first few blocks of each kind (Features.cs).
@@ -189,6 +224,39 @@ class ConformanceFeaturesTest < Minitest::Test
         collect(v, types, ids, depth + 1)
       end
     end
+  end
+
+  # Article() and IsProbablyReadable(): every field, byte for byte; length in UTF-16 code units, as .NET counts.
+  def check_article(html, url, expected)
+    want = JSON.parse(File.read(expected, encoding: "UTF-8"))
+    doc = FastHtmlParser::HtmlDocument.parse(html, url)
+    got = { "probablyReadable" => doc.probably_readable?, "article" => self.class.dump_article(doc.article) }
+    problems = []
+    problems << "probablyReadable: ruby #{got['probablyReadable']}, .net #{want['probablyReadable']}" if got["probablyReadable"] != want["probablyReadable"]
+    if got["article"].nil? || want["article"].nil?
+      problems << "article:\n  ruby: #{clip(got['article'])}\n  .net: #{clip(want['article'])}" if got["article"] != want["article"]
+    else
+      want["article"].each do |field, value|
+        next if got["article"][field] == value
+        # .NET's Length counts Environment.NewLine: "\r\n" on Windows, where the data was made, "\n" here
+        next if field == "length" && value == got["article"][field] + want["article"]["textContent"].count("\n")
+
+        problems << "#{field}:\n  ruby: #{clip(got['article'][field])}\n  .net: #{clip(value)}"
+      end
+    end
+    assert_empty problems, "#{expected}:\n#{problems.join("\n")}"
+  end
+
+  # What Features.cs writes for Article().
+  def self.dump_article(article)
+    return nil if article.nil?
+
+    {
+      "title" => article.title, "byline" => article.byline, "excerpt" => article.excerpt,
+      "siteName" => article.site_name, "publishedTime" => article.published_time, "image" => article.image,
+      "language" => article.language, "content" => article.content, "textContent" => article.text_content,
+      "length" => article.length
+    }
   end
 
   def check(input, expected)
