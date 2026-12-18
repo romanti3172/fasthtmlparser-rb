@@ -28,6 +28,15 @@ Bringing the port up to z3l.FastHtmlParser 1.9 (to be released as 1.10.0 with th
   Markdown would read the text as its own. One pass over the parsed tags, linear time on any markup. Byte for byte the
   output of the .NET version on the 613 conformance pages (`test_markdown_*`), its 121 unit cases and the 14 test pages
   (`test/markdown_test.rb`); hostile markup in `test/markdown_hardening_test.rb`.
+- Sanitizing untrusted HTML: `HtmlDocument#sanitize`, `HtmlNode#sanitize` and `Html.sanitize(html)`, with
+  `SanitizeOptions` (the allowed tags, attributes, URL attributes, schemes and CSS properties, the tags removed with
+  their content, `allow_data_attributes`, `allow_data_images`, `absolute_urls`, `link_rel`) and keywords that change
+  single options for one call. Event handlers, `srcdoc`, `script`, `style`, `template`, `svg` and `math` are never
+  kept; hidden schemes are found; the output is written anew and sanitizing it again changes nothing; linear time on
+  any markup. Byte for byte the output of the .NET version on the 613 conformance pages with three option sets
+  (`test_sanitize_*`), its unit tests and XSS vectors (`test/sanitize_test.rb`), hostile markup in
+  `test/sanitize_hardening_test.rb`. The benchmark has a Sanitize section against the sanitize gem, Loofah and
+  rails-html-sanitizer.
 - The benchmark has a Markdown section against reverse_markdown (`bench.rb [seconds] [sections]`; Oga is loaded only
   for the parse and scrape sections).
 
@@ -37,3 +46,5 @@ Bringing the port up to z3l.FastHtmlParser 1.9 (to be released as 1.10.0 with th
   written when one of them needs escaping (`"a b(c)"` gave `"a b%28c%29"`), a link with a control char (a tab, a line
   break written as `&#10;`) is resolved instead of returned as written, and so is a relative link whose first segment
   has a `:` (`"1a:b"`, `"a b:c"`).
+- `href` and `src` of a link with an empty fragment (`"#"`, `"a#"`) keep the empty `#`, as `System.Uri` does; the
+  fragment of the page was put in its place.

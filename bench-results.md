@@ -42,3 +42,15 @@ Convert a page to Markdown (parse + convert; time, and memory allocated per call
 | quotes, 11 KB | 1.89 ms, 95 KB | 5.07 ms (3x), 721 KB |
 | laptops, 38 KB | 3.85 ms, 193 KB | 8.45 ms (2x), 1.5 MB |
 | books, 51 KB | 5.35 ms, 223 KB | 13.67 ms (3x), 2.1 MB |
+
+`bundle exec ruby bench.rb 2 sanitize` (Ruby 4.0.9, x64-mingw-ucrt, no JIT; sanitize 7.0.4, Loofah 2.25.3,
+rails-html-sanitizer 1.7.2):
+
+Sanitize untrusted HTML (parse + sanitize; time, and memory allocated per call):
+
+| Input | fasthtmlparser | sanitize (RELAXED) | Loofah (:prune) | rails-html-sanitizer |
+|---|---:|---:|---:|---:|
+| a comment, 555 B | 282 μs, 18 KB | 1.28 ms (5x), 196 KB | 1.27 ms (4x), 178 KB | 1.15 ms (4x), 194 KB |
+| quotes, 11 KB | 2.77 ms, 129 KB | 10.09 ms (4x), 1015 KB | 13.19 ms (5x), 1.2 MB | 11.26 ms (4x), 1.2 MB |
+| laptops, 38 KB | 6.19 ms, 302 KB | 21.53 ms (3x), 2.3 MB | 29.75 ms (5x), 3.4 MB | 25.38 ms (4x), 3.3 MB |
+| books, 51 KB | 7.87 ms, 369 KB | 29.53 ms (4x), 2.9 MB | 37.22 ms (5x), 3.5 MB | 40.84 ms (5x), 4.0 MB |
