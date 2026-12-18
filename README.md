@@ -10,8 +10,10 @@ scraping, with **XPath 1.0** and **CSS selectors**. It is built for extracting d
 becomes a flat list of tags that hold only positions in the source. Text, attributes and entities are read when you
 ask for them, and the values are substrings of the page.
 
-The whole API is ported: the parser, attributes, HTML5 entities, visible text and text with line breaks,
-`find` / `find_all` and `Query`, navigation, links, XPath 1.0, CSS selectors and the one-call shortcuts. There are also
+Ported so far: the parser, attributes (`attributes` too), HTML5 entities, visible text and text with line breaks,
+`find` / `find_all` and `Query`, navigation, links, XPath 1.0, CSS selectors, the one-call shortcuts and **forms**
+(`form`, `forms`, the fields a browser submits). Markdown, Sanitize, JSON-LD and `Article()` of the .NET version are
+not ported yet. There are also
 ports for [Go](https://github.com/romanti3172/fasthtmlparser),
 [JavaScript](https://github.com/romanti3172/fasthtmlparser-js), [Rust](https://github.com/romanti3172/fasthtmlparser-rs),
 [Python](https://github.com/romanti3172/fasthtmlparser-py), [Java](https://github.com/romanti3172/fasthtmlparser-java)
@@ -64,6 +66,8 @@ doc.find_by_name_class("my-widget", "x") # any name works as a String or Symbol
 tag.text             # visible text, entities decoded
 tag.text_line_breaks # <br> and block elements -> new line, <p> and headings -> paragraph
 tag.attr(Attr::DATA_SRC) # decoded value; attr_raw: as written; has_attr?, has_class?, attrs
+tag.attributes.each { |name, value| } # every attribute in source order: name in lower case, value decoded
+tag.attributes.to_h  # {"href" => "/x?a=1&b=2", ...}; each TagAttribute also has body (as written) and has_value?
 tag.href             # absolute URL, resolved against the page URL; src for src
 tag.href_mail_to     # the address of a mailto: link; href_telephone for tel:
 tag.source           # the opening tag without '<' and '>'
@@ -106,6 +110,34 @@ Parsing follows what a browser makes of the page where it matters for scraping: 
 named entities, CR LF read as LF. XML documents (RSS, Atom, sitemaps) are parsed by XML rules. Not done: full HTML5
 tree construction (no implied `<tbody>` or `<html>`), and documents are read-only.
 
+## Forms
+
+`form` gives the form of a tag (an `HtmlForm`: the `<form>` itself or the form a control belongs to), `forms` all
+forms of the page (or of the tags inside a tag). `fields(submitter = nil)` returns what a browser sends when the form
+is submitted: `[name, value]` pairs in document order, ready for `URI.encode_www_form` and `Net::HTTP`.
+
+```ruby
+require "net/http"
+
+form = doc.find(Query.by(:form).id("form1")).form
+
+form.action  # absolute URL
+form.method  # "get" / "post" / "dialog" (form.method(:sym) is still Object#method)
+form.enctype # "application/x-www-form-urlencoded" / "multipart/form-data" / "text/plain"
+form.fields  # [["__VIEWSTATE", "..."], ["__EVENTVALIDATION", "..."], ["txtSearch", "phone"]]
+
+# an ASP.NET postback: send the clicked button too
+button = doc.find(Query.by(:input).attr("name", "btnSearch"))
+Net::HTTP.post(URI(form.action), URI.encode_www_form(form.fields(button)),
+               "Content-Type" => "application/x-www-form-urlencoded")
+```
+
+As in a browser: controls without a name and disabled ones (also inside `<fieldset disabled>`) are left out, a checkbox
+or radio button is sent only when checked (with its value or `on`), a `select` sends its selected option or the first
+enabled one, an option without `value` sends its text, a `textarea` its text, controls outside the form with
+`form="id"` belong to it, and submit buttons are sent only as the submitter (an image button sends `name.x=0` and
+`name.y=0`). File inputs are left out; line breaks are sent as CR LF. `controls` lists the controls of the form.
+
 ## Strings and positions
 
 The page is read as UTF-8 bytes, whatever the encoding of the String you pass (the string itself is not changed), and
@@ -136,11 +168,18 @@ page cut off, and copies saved with CR LF and with a lone CR.
   CSS queries that compile are run on every page, on the document and from three tags of the page, and every CSS
   selector is also matched against every tag. Selected tags and values must be identical.
 
+- `conformance_features_test.rb`: `attributes` of every tag, and every form (action, method, enctype, controls, the
+  fields with no submitter and with each control as the submitter) and the form of every tag, on the 121 pages above
+  and on 492 pages made from the HTML of the .NET feature tests (613 pages: 13,310 tags with attributes, 204 forms);
+  compared with z3l.FastHtmlParser's current sources (`testdata/features`, which also holds the data of the features
+  not ported yet).
+
 All pass on Ruby 3.2 and 4.0, with one documented exception: on the page nested 600 levels deep, where the .NET result
 depends on the order of an unstable sort.
 
-The expected output in `testdata/conformance` is produced by `tools/conformance`, a small .NET program that references
-the z3l.FastHtmlParser package; it is shared with the other ports.
+The expected output in `testdata/conformance` and `testdata/features` is produced by `tools/conformance`, a small .NET
+program that references the z3l.FastHtmlParser package; it is shared with the other ports (see
+`tools/conformance/README.md`).
 
 ## Benchmarks
 
@@ -188,6 +227,7 @@ publishes the gem through rubygems.org trusted publishing (no API key stored).
   line breaks
 - `lib/fasthtmlparser/html_document.rb`, `html_node.rb`, `query.rb`: search, navigation and the generated shortcuts;
   `links.rb`: href / src
+- `lib/fasthtmlparser/forms.rb`: `TagAttribute`, `HtmlForm` and the fields a form submits
 - `lib/fasthtmlparser/css.rb`: CSS selectors; `xpath.rb`, `xpath_compiler.rb`: XPath 1.0
 - `lib/fasthtmlparser/tags.rb`, `attr.rb`, `entities.rb`: generated by `tools/gen.rb` from the C# sources
 - `bench/`: benchmarks with their own Gemfile, so the library has no dependencies
