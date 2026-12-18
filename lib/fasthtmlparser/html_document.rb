@@ -45,6 +45,7 @@ module FastHtmlParser
       @base_parsed = false
       @source_utf8 = nil
       @has_pre = nil
+      @page_prefixes = nil
     end
 
     # @api private Whether the page has a pre, listing or plaintext, looked up once: most pages have none, and then text
@@ -53,6 +54,13 @@ module FastHtmlParser
       return @has_pre unless @has_pre.nil?
 
       @has_pre = HtmlNode::PRE_KEYS.any? { |k| @keys.include?(k) }
+    end
+
+    # @api private What a link that is a plain path is put after to make it absolute, looked up once:
+    # [the address of the site (for "/path"), of the folder of the page (for "name")], each nil when the page URL does
+    # not resolve such links that way. Only for a page with a URL (base).
+    def page_prefixes
+      @page_prefixes ||= [page_prefix("/x"), page_prefix("x")].freeze
     end
 
     # @api private The page source as binary bytes.
@@ -132,6 +140,12 @@ module FastHtmlParser
       self
     end
 
+    def page_prefix(link)
+      resolved = Links.correct_link(link, @url, base)
+      resolved.end_with?(link) ? resolved.byteslice(0, resolved.bytesize - link.bytesize).freeze : nil
+    end
+    private :page_prefix
+
     def inspect
       "#<#{self.class.name} #{@size} tags, #{@source.bytesize} bytes>"
     end
@@ -151,6 +165,13 @@ module FastHtmlParser
     # All forms of the document (HtmlForm), in document order.
     def forms
       find_all(Forms::FORM_QUERY).map { |f| HtmlForm.new(f) }
+    end
+
+    # The whole page as Markdown (CommonMark with the GitHub tables, strikethrough and task lists): headings, lists,
+    # links, images, tables, code blocks, quotes and emphasis. With a page URL links and images are absolute.
+    # links: false keeps only the text of links; images: false leaves images out. See README, "Markdown".
+    def markdown(links: true, images: true)
+      MarkdownConverter.convert_document(self, links, images)
     end
 
     # The tags that match a CSS selector (as querySelectorAll). Raises CssSelectorError on an invalid selector.

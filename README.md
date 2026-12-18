@@ -11,9 +11,9 @@ becomes a flat list of tags that hold only positions in the source. Text, attrib
 ask for them, and the values are substrings of the page.
 
 Ported so far: the parser, attributes (`attributes` too), HTML5 entities, visible text and text with line breaks,
-`find` / `find_all` and `Query`, navigation, links, XPath 1.0, CSS selectors, the one-call shortcuts and **forms**
-(`form`, `forms`, the fields a browser submits). Markdown, Sanitize, JSON-LD and `Article()` of the .NET version are
-not ported yet. There are also
+`find` / `find_all` and `Query`, navigation, links, XPath 1.0, CSS selectors, the one-call shortcuts, **forms**
+(`form`, `forms`, the fields a browser submits) and **HTML to Markdown** (`markdown`). Sanitize, JSON-LD and
+`Article()` of the .NET version are not ported yet. There are also
 ports for [Go](https://github.com/romanti3172/fasthtmlparser),
 [JavaScript](https://github.com/romanti3172/fasthtmlparser-js), [Rust](https://github.com/romanti3172/fasthtmlparser-rs),
 [Python](https://github.com/romanti3172/fasthtmlparser-py), [Java](https://github.com/romanti3172/fasthtmlparser-java)
@@ -77,6 +77,10 @@ tag.name; tag.tag; tag.depth; tag.index; tag.start; tag.end
 tag.parent; tag.children; tag.next_sibling; tag.previous_sibling; tag.next; tag.previous
 tag.parent_matching(Query.by(:table))
 tag.text_after_until(Query.by(:br)) # the source between the tag and the next <br>
+
+# Markdown: the page, or any part of it
+doc.markdown                                  # headings, lists, links, tables, code, emphasis
+doc.css_first("article").markdown(links: false, images: false)
 ```
 
 Queries: `Query.by(:div)`, `Query.by("custom-tag")` or `Query.any`, then `.has_class`, `.id`, `.attr`, `.text`,
@@ -92,7 +96,7 @@ with `?` (`has_attr?`, `has_class?`, `has_children?`, `is?(query)`, `is_css?(sel
 A missing tag is `nil`; a missing value is `""`. The string methods (`css`, `xpath`, ...) compile and cache the query
 and raise `CssSelectorError` / `XPathError` (both `ArgumentError`s) on an invalid one; `xpath` on an expression that
 gives a number or string raises an `XPathError` (use `xpath_value`). `Html.to_text`, `Html.to_text_line_breaks` and
-`Html.decode` work on HTML fragments. A document is an `Enumerable` of its tags (`doc[i]`, `doc.size`, `doc.each`).
+`Html.decode` and `Html.to_markdown` work on HTML fragments. A document is an `Enumerable` of its tags (`doc[i]`, `doc.size`, `doc.each`).
 
 Documents are read-only, and documents and compiled queries can be shared between threads. The tags are kept as
 arrays of positions; a tag object (`HtmlNode`) is made the first time a search, a selector or `node(i)` returns it.
@@ -138,6 +142,47 @@ enabled one, an option without `value` sends its text, a `textarea` its text, co
 `form="id"` belong to it, and submit buttons are sent only as the submitter (an image button sends `name.x=0` and
 `name.y=0`). File inputs are left out; line breaks are sent as CR LF. `controls` lists the controls of the form.
 
+## Markdown
+
+`markdown` gives a page, or any part of it, as Markdown (CommonMark with the GitHub tables, strikethrough and task
+lists): for a language model, a search index, a note to keep. The output is byte for byte that of `Markdown()` in the
+.NET version.
+
+```ruby
+doc = FastHtmlParser.parse(html, "https://example.com/blog/post")
+
+doc.markdown                                   # the whole page
+doc.find_by_name(:article).markdown            # one part of it: the tag with its content
+doc.css_first("table.specs").markdown          # "| Name | Value |\n| --- | --- |\n| ..."
+
+# only the text and its structure: less to read for a language model
+doc.find_by_name(:main).markdown(links: false, images: false)
+doc.markdown(images: false)                    # links kept, images left out
+
+FastHtmlParser::Html.to_markdown("<h2>Title</h2><p>Some <b>bold</b> text</p>") # "## Title\n\nSome **bold** text"
+```
+
+- Headings, paragraphs, line breaks, emphasis, strikethrough, quotes, rules, nested lists (numbered from their
+  `start`, task lists with checkboxes), definition lists, code spans, code blocks with their language
+  (`class="language-…"`), links and images with their titles.
+- A table of data becomes a GitHub table: `colspan` and `rowspan` keep the columns in place, and a table without a
+  heading row gets an empty one. A table that only lays out a page (a table inside it, a single column,
+  `role="presentation"`) is written as the blocks in its cells.
+- Only what a browser shows: `head`, `script`, `style`, `noscript`, `template`, comments, `svg` and form controls are
+  left out.
+- Links and images are absolute when the document has a page URL, the same addresses as `href` and `src` give. An
+  image that a script loads on scroll is taken from `data-src`; a link without an address or with a script is written
+  as its text. `Html.to_markdown` has no page URL: links stay as written.
+- Text gets a backslash only where Markdown would read it as its own: `snake_case`, `2 * 3`, `[1]` and `AT&T` stay as
+  they are; `*text*`, or a line that starts with `#`, `-` or `1.`, is escaped.
+- The Markdown renders as the page reads. Emphasis that Markdown would not take for emphasis (`**Note:**text`,
+  `文**「字」**文`) gets an empty comment next to it, two lists in a row get different markers, a link around several
+  blocks becomes a link in each of them.
+- One pass over the parsed tags, no object per tag, linear time on any markup (deep nesting, huge `colspan` and
+  `rowspan`, thousands of unclosed tags: see `test/markdown_hardening_test.rb`). Lines end with LF; the result has no
+  line break at its start or end, and is `""` when nothing is shown (`Html.to_markdown` gives `nil` for `nil` or
+  `""`).
+
 ## Strings and positions
 
 The page is read as UTF-8 bytes, whatever the encoding of the String you pass (the string itself is not changed), and
@@ -173,6 +218,11 @@ page cut off, and copies saved with CR LF and with a lone CR.
   and on 492 pages made from the HTML of the .NET feature tests (613 pages: 13,310 tags with attributes, 204 forms);
   compared with z3l.FastHtmlParser's current sources (`testdata/features`, which also holds the data of the features
   not ported yet).
+- `test_markdown_*` in the same file: `markdown` of every page with the page URL, without links and images, without
+  images, `Html.to_markdown` of the source (no page URL), and `markdown` of up to six blocks of each page (`article`,
+  `main`, `table`, lists, quotes, `pre`, `form`, `p`) with and without links: all 613 pages byte for byte. The unit
+  tests of the .NET Markdown (`test/markdown_test.rb`, 121 cases) and the Markdown that .NET saves next to the 14 test
+  pages pass as well.
 
 All pass on Ruby 3.2 and 4.0, with one documented exception: on the page nested 600 levels deep, where the .NET result
 depends on the order of an unstable sort.

@@ -3,7 +3,7 @@
 require_relative "test_helper"
 require "json"
 
-# The features built on the parser, compared with what z3l.FastHtmlParser (.NET) makes of the same pages
+# The features built on the parser (attributes, forms, Markdown), compared with what z3l.FastHtmlParser (.NET) makes of the same pages
 # (tools/conformance/Features.cs; the format is described in tools/conformance/README.md). Tags are named by their
 # index in document order. Two sets of pages: the parser's conformance pages (testdata/conformance/input, expected in
 # testdata/features/expected-conformance) and the pages made from the .NET feature tests (testdata/features/input,
@@ -31,6 +31,31 @@ class ConformanceFeaturesTest < Minitest::Test
     define_method("test_attributes_and_forms_#{set}_#{name}") do
       check(input, expected)
     end
+    define_method("test_markdown_#{set}_#{name}") do
+      check_markdown(input, expected)
+    end
+  end
+
+  # The scopes of the Markdown data: the first few blocks of each kind (Features.cs).
+  SCOPES = "article, main, table, ul, ol, blockquote, pre, dl, form, p"
+
+  def check_markdown(input, expected)
+    want = JSON.parse(File.read(expected, encoding: "UTF-8"))["markdown"]
+    html = File.binread(input)
+    doc = FastHtmlParser::HtmlDocument.parse(html, PAGE_URL)
+    got = {
+      "page" => doc.markdown,
+      "pageNoLinksNoImages" => doc.markdown(links: false, images: false),
+      "pageLinksOnly" => doc.markdown(images: false),
+      "text" => FastHtmlParser::Html.to_markdown(html), # no page URL: links stay as written
+      "scopes" => doc.css(SCOPES).first(6).map { |t| [t.index, t.markdown, t.markdown(links: false, images: false)] }
+    }
+    problems = got.filter_map do |field, value|
+      next if value == want[field]
+
+      "#{field}:\n  ruby: #{clip(value)}\n  .net: #{clip(want[field])}"
+    end
+    assert_empty problems, "#{expected}:\n#{problems.join("\n")}"
   end
 
   def check(input, expected)

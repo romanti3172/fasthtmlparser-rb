@@ -21,6 +21,14 @@ module FastHtmlParser
       Chars.u(TextLines.clear_tags_line_breaks(html.to_s.b))
     end
 
+    # An HTML fragment as Markdown, as HtmlDocument#markdown gives it; nil for nil or "". Links stay as written: to
+    # make them absolute, parse the page with its URL and call markdown on the document.
+    def to_markdown(html, links: true, images: true)
+      return nil if html.nil? || html.to_s.empty?
+
+      HtmlDocument.parse(html.to_s).markdown(links: links, images: images)
+    end
+
     # Decodes the HTML character references in text (&amp;amp;, &amp;#169;, ...); CR LF and a lone CR become LF.
     def decode(text)
       Chars.u(Decode.decode(text.to_s.b, false))

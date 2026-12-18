@@ -20,3 +20,20 @@ Bringing the port up to z3l.FastHtmlParser 1.9 (to be released as 1.10.0 with th
   conformance tool is now in `tools/conformance` (the canonical copy from z3l.FastHtmlParser), and
   `testdata/features` holds the .NET data of all features (Markdown, Sanitize, JSON-LD and Article too, for the next
   stages).
+- HTML to Markdown: `HtmlDocument#markdown`, `HtmlNode#markdown` (the tag with its content) and
+  `Html.to_markdown(html)`, each with `links:` and `images:` (both true by default). CommonMark with the GitHub tables,
+  strikethrough and task lists: headings, lists (nested, numbered from `start`, task lists), definition lists, quotes,
+  code spans and fenced code blocks with their language, tables with `colspan` and `rowspan` (layout tables as their
+  blocks), links and images (absolute with a page URL, lazy images from `data-src`), emphasis, escaping only where
+  Markdown would read the text as its own. One pass over the parsed tags, linear time on any markup. Byte for byte the
+  output of the .NET version on the 613 conformance pages (`test_markdown_*`), its 121 unit cases and the 14 test pages
+  (`test/markdown_test.rb`); hostile markup in `test/markdown_hardening_test.rb`.
+- The benchmark has a Markdown section against reverse_markdown (`bench.rb [seconds] [sections]`; Oga is loaded only
+  for the parse and scrape sections).
+
+### Fixed
+
+- `href` and `src` resolve links as .NET's `System.Uri` does in three more cases: the chars of a path are kept as
+  written when one of them needs escaping (`"a b(c)"` gave `"a b%28c%29"`), a link with a control char (a tab, a line
+  break written as `&#10;`) is resolved instead of returned as written, and so is a relative link whose first segment
+  has a `:` (`"1a:b"`, `"a b:c"`).
