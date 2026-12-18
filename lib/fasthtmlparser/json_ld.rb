@@ -95,6 +95,7 @@ module FastHtmlParser
     # A reference (an object with only "@id") does not count. nil when there is none.
     def find_by_id(id)
       raise ArgumentError, "id is nil" if id.nil?
+      return nil if @items.empty?
 
       @ids ||= begin
         ids = {}
@@ -240,7 +241,7 @@ module FastHtmlParser
       return nil if v.nil?
 
       dec = StructuredItem.number(v)
-      dec && NetDecimal.to_s(dec)
+      dec && NetDecimal.to_s(dec).force_encoding(Encoding::UTF_8)
     end
 
     # The value of the property as an address, made absolute against the address of the page when it has one: a
@@ -248,14 +249,7 @@ module FastHtmlParser
     # missing.
     def url(property)
       v = get(property)
-      return nil if v.nil?
-
-      u = case v
-          when String then StructuredItem.text(v)
-          when JsonObject then object_url(v)
-          when Array then first_url(v)
-          end
-      u && resolve(u)
+      v.nil? ? nil : url_of(v)
     end
 
     # Every address of the property (see #url), such as all the images of a product.
@@ -264,13 +258,7 @@ module FastHtmlParser
       return [] if v.nil?
       return [url(property)].compact unless v.is_a?(Array)
 
-      v.filter_map do |item|
-        u = case item
-            when String then StructuredItem.text(item)
-            when JsonObject then object_url(item)
-            end
-        u && resolve(u)
-      end
+      v.filter_map { |item| url_of(item) }
     end
 
     # The first item of the property (see #items); nil when there is none.
@@ -303,6 +291,15 @@ module FastHtmlParser
     end
 
     private
+
+    def url_of(value)
+      u = case value
+          when String then StructuredItem.text(value)
+          when JsonObject then object_url(value)
+          when Array then first_url(value)
+          end
+      u && resolve(u)
+    end
 
     def get(property)
       raise ArgumentError, "property is nil" if property.nil?
@@ -621,29 +618,50 @@ module FastHtmlParser
           return Links.display_string(base) if rest.empty?
 
           url = rest
-        elsif !rest.empty? || KNOWN_SCHEMES.include?(scheme.downcase)
+        elsif !rest.empty? || scheme.bytesize > 1
           return url
         end
       end
-      # "C:" and ":x" are relative paths
+      # "C:" (a drive letter alone) and ":x" are relative paths
       if (colon = url.index(":")) && !url.byteslice(0, colon).match?(%r{[/\\?#]}n)
         url = "./#{url}"
       end
 
-      # "//host/path": the host must be one
+      # "//host/path": the host must be one; "\\\\host\\path" is a Windows share; "/\\path" a path that starts with "//"
       if url.match?(%r{\A[/\\]{2}}n)
         host = url.byteslice(2, url.bytesize - 2)[%r{\A[^/\\?#]*}n]
+        if url.start_with?("\\\\") && host.match?(NETWORK_HOST)
+          rest = url.byteslice(2 + host.bytesize, url.bytesize - 2 - host.bytesize).tr("\\", "/")
+          return Links.unescape_for_display(escape_percent("file://#{host.downcase}#{rest.empty? ? '/' : rest}".b))
+        elsif url.start_with?("/\\") && !host.empty?
+          origin = Links.resolve_link("/".b, base)
+          return escape_display(origin.chomp("/") + Links.unescape_for_display(escape_percent(url.tr("\\", "/"))))
+        end
         return url unless host.match?(NETWORK_HOST)
       end
       # backslashes in the path are slashes; a '%' that starts no escape is escaped
+      # ("%2E" in the path is a '.', so "/%2e%2e/" is "/../")
       path_end = url.index(/[?#]/n) || url.bytesize
-      url = url.byteslice(0, path_end).tr("\\", "/") + url.byteslice(path_end, url.bytesize - path_end) if url.include?("\\")
+      if url.include?("\\") || url.match?(/%2e/i)
+        url = url.byteslice(0, path_end).tr("\\", "/").gsub(/%2e/i, ".") + url.byteslice(path_end, url.bytesize - path_end)
+      end
       url = escape_percent(url)
-      escape_display(Links.resolve_link(url, base))
+      # the fragment is written as it is, its escapes read as in the rest
+      h = url.index("#")
+      return escape_display(Links.resolve_link(url, base)) if h.nil?
+
+      # the spaces before the '#' stay
+      prefix = url.byteslice(0, h)
+      trimmed = Chars.trim_space(prefix)
+      if trimmed.bytesize < prefix.bytesize && !trimmed.empty?
+        prefix = trimmed + prefix.byteslice(trimmed.bytesize, prefix.bytesize - trimmed.bytesize).unpack("C*").map { |b| format("%%%02X", b) }.join
+      end
+      resolved = Links.resolve_link(prefix, base)
+      cut = resolved.index("#")
+      resolved = resolved.byteslice(0, cut) if cut
+      escape_display(resolved + "#" + Links.unescape_for_display(url.byteslice(h + 1, url.bytesize - h - 1)))
     end
 
-    # schemes System.Uri knows: "mailto:" alone stays as it is, where "x:" is a relative path
-    KNOWN_SCHEMES = %w[http https ftp file mailto news nntp gopher ws wss ldap telnet uuid net.tcp net.pipe].freeze
     SCHEME = /\A[A-Za-z][A-Za-z0-9+.\-]*(?=:)/n
     NETWORK_HOST = /\A(?:[^@]*@)?(?:[A-Za-z0-9\-._~]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]*)?\z/n
     BAD_PERCENT = /%(?![0-9A-Fa-f]{2})/n
