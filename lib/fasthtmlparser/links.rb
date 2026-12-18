@@ -424,10 +424,48 @@ module FastHtmlParser
           run << v
           j += 3
         end
-        out << (run.dup.force_encoding(Encoding::UTF_8).valid_encoding? ? run : s.byteslice(i, j - i))
+        append_run(out, run, s, i)
         i = j
       end
       out
+    end
+
+    # The chars System.Uri.ToString leaves escaped: U+FFFD, C1 controls, private use.
+    KEPT_ESCAPED = /\A(?:\xEF\xBF\xBD|\xC2[\x80-\x9F]|\xEE[\x80-\xBF][\x80-\xBF]|\xEF[\x80-\xA3][\x80-\xBF])\z/n
+
+    # A run of escaped bytes >= 0x80 (run, written at s[at]): each valid UTF-8 char decoded unless it is one that stays
+    # escaped; the other bytes stay as they were written.
+    def append_run(out, run, s, at)
+      if run.dup.force_encoding(Encoding::UTF_8).valid_encoding? && !run.match?(/\xEF\xBF\xBD|\xC2[\x80-\x9F]|\xEE|\xEF[\x80-\xA3]/n)
+        out << run
+        return
+      end
+      k = 0
+      n = run.bytesize
+      while k < n
+        len = utf8_length(run, k)
+        ch = len.positive? ? run.byteslice(k, len) : nil
+        if ch && !KEPT_ESCAPED.match?(ch)
+          out << ch
+        else
+          len = 1 if len.zero?
+          out << s.byteslice(at + (k * 3), len * 3)
+        end
+        k += len
+      end
+    end
+
+    # The length of the valid UTF-8 char at s[k], or 0.
+    def utf8_length(s, k)
+      c = s.getbyte(k)
+      len = if c >= 0xc2 && c <= 0xdf then 2
+            elsif c >= 0xe0 && c <= 0xef then 3
+            elsif c >= 0xf0 && c <= 0xf4 then 4
+            else 0
+            end
+      return 0 if len.zero? || k + len > s.bytesize
+
+      s.byteslice(k, len).dup.force_encoding(Encoding::UTF_8).valid_encoding? ? len : 0
     end
 
     # Writes a resolved URL as the .NET version does (System.Uri.ToString): the scheme and host in lower case, no
@@ -502,7 +540,7 @@ module FastHtmlParser
 
     PROTECTED_BASE = 0xF700
     PROTECTED_LEAD = "\xEF\x9C".b.freeze # U+F700..U+F73F
-    PROTECTED = /\xEF\x9C[\x80-\xBF]/n
+    PROTECTED = /\xEF\x9C[\x80-\x9F]|\xEF\x9D\xBF/n # U+F700..U+F71F, U+F77F (DEL)
 
     def unprotect(s)
       s.gsub(PROTECTED) { |c| (Chars.code_point(c) - PROTECTED_BASE).chr }

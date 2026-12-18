@@ -37,6 +37,9 @@ class ConformanceFeaturesTest < Minitest::Test
     define_method("test_sanitize_#{set}_#{name}") do
       check_sanitize(input, expected)
     end
+    define_method("test_json_ld_#{set}_#{name}") do
+      check_json_ld(input, expected)
+    end
   end
 
   # The scopes of the Markdown data: the first few blocks of each kind (Features.cs).
@@ -93,6 +96,99 @@ class ConformanceFeaturesTest < Minitest::Test
       "#{field}:\n  ruby: #{clip(value)}\n  .net: #{clip(want[field])}"
     end
     assert_empty problems, "#{expected}:\n#{problems.join("\n")}"
+  end
+
+  # JSON-LD: every field of Features.cs, compared as JSON (numbers as their text, the properties of the values in
+  # order, repeated ones included; the other objects by key).
+  def check_json_ld(input, expected)
+    want = self.class.json_tree(File.binread(expected))["jsonLd"]
+    doc = FastHtmlParser::HtmlDocument.parse(File.binread(input), PAGE_URL)
+    got = self.class.json_tree(FastHtmlParser::Json.write(self.class.dump_json_ld(doc.json_ld)))
+    problems = %w[items errors findAll findById].filter_map do |field|
+      next if got[field] == want[field]
+
+      "#{field}:\n  ruby: #{clip(got[field])}\n  .net: #{clip(want[field])}"
+    end
+    assert_empty problems, "#{expected}:\n#{problems.join("\n")}"
+  end
+
+  # JSON read with the library's own reader (numbers keep their text), objects made comparable: [:object, pairs] in
+  # order under "value", Hashes elsewhere.
+  def self.json_tree(text)
+    values = []
+    FastHtmlParser::Json.read_all(text, values, 10_000)
+    canon(values[0], false)
+  end
+
+  def self.canon(v, ordered)
+    case v
+    when FastHtmlParser::JsonObject
+      if ordered
+        [:object, v.pairs.map { |k, x| [k, canon(x, true)] }]
+      else
+        v.pairs.to_h { |k, x| [k, canon(x, k == "value")] }
+      end
+    when Array then v.map { |x| canon(x, ordered) }
+    when FastHtmlParser::JsonNumber then [:number, v.text]
+    else v
+    end
+  end
+
+  # What Features.cs writes for JSON-LD.
+  def self.dump_json_ld(data)
+    items = data.items.map do |item|
+      getters = {}
+      item.value.each do |name, _|
+        next if getters.key?(name) # a repeated property: the getters read the last one
+
+        getters[name] = {
+          "string" => item.string(name),
+          "strings" => item.strings(name),
+          "decimal" => item.decimal_text(name),
+          "url" => item.url(name),
+          "urls" => item.urls(name),
+          "items" => item.items(name).map { |i| short_item(i) }
+        }
+      end
+      { "types" => item.types, "id" => item.id, "position" => item.position, "value" => item.value, "getters" => getters }
+    end
+    types = {}
+    ids = {}
+    data.items.each { |item| collect(item.value, types, ids, 0) }
+    {
+      "items" => items,
+      "errors" => data.errors.map(&:position),
+      "findAll" => types.keys.to_h { |t| [t, data.find_all(t).map { |i| short_item(i) }] },
+      "findById" => ids.keys.to_h { |id| [id, (found = data.find_by_id(id)) && short_item(found)] }
+    }
+  end
+
+  def self.short_item(item)
+    { "types" => item.types, "id" => item.id, "value" => item.value }
+  end
+
+  def self.collect(value, types, ids, depth)
+    return if depth > 64
+
+    if value.is_a?(Array)
+      value.each { |v| collect(v, types, ids, depth + 1) }
+      return
+    end
+    return unless value.is_a?(FastHtmlParser::JsonObject)
+
+    value.each do |name, v|
+      if name == "@type"
+        if v.is_a?(String)
+          types[v] = true
+        elsif v.is_a?(Array)
+          v.each { |t| types[t] = true if t.is_a?(String) }
+        end
+      elsif name == "@id" && v.is_a?(String)
+        ids[v] = true
+      else
+        collect(v, types, ids, depth + 1)
+      end
+    end
   end
 
   def check(input, expected)
