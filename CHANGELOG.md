@@ -37,6 +37,20 @@ Bringing the port up to z3l.FastHtmlParser 1.9 (to be released as 1.10.0 with th
   (`test_sanitize_*`), its unit tests and XSS vectors (`test/sanitize_test.rb`), hostile markup in
   `test/sanitize_hardening_test.rb`. The benchmark has a Sanitize section against the sanitize gem, Loofah and
   rails-html-sanitizer.
+- Structured data (JSON-LD): `HtmlDocument#json_ld` and `Html.json_ld(html, url)` give a `StructuredData` with the
+  items of the page's `<script type="application/ld+json">` blocks (arrays and `"@graph"` opened), `errors` for the
+  blocks that cannot be read, `find`, `find_all` (any depth, without the schema.org prefix and the case) and
+  `find_by_id`. `StructuredItem` has `types`, `id`, `position`, `source`, `value` (a `JsonObject`: properties in order,
+  repeated ones kept, numbers as `JsonNumber` with their text), `is?`, `has?` and the getters `string`, `strings`,
+  `decimal` (`BigDecimal`), `decimal_text`, `url`, `urls`, `item`, `items`, which follow `{"@id"}` references. Broken
+  blocks are read again with the usual mistakes put right (raw line breaks and bad escapes in strings, trailing commas,
+  comments, CDATA, several objects in one block, a block escaped as HTML). A JSON reader of the library's own takes
+  exactly what System.Text.Json takes with the options of the .NET version; numbers are read as the .NET `decimal`.
+  Identical to the .NET version on the 613 conformance pages (`test_json_ld_*`) and its unit tests
+  (`test/json_ld_test.rb`); the benchmark has a JSON-LD section against Nokogiri + `JSON.parse`.
+- Links resolved against the page: a DEL character in a link is kept (it came out as U+F77F), and escaped bytes of
+  U+FFFD, C1 controls and private-use characters stay escaped, as `System.Uri` writes them; the other escaped
+  characters of a run are decoded one by one.
 - The benchmark has a Markdown section against reverse_markdown (`bench.rb [seconds] [sections]`; Oga is loaded only
   for the parse and scrape sections).
 

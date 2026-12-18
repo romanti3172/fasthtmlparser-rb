@@ -81,6 +81,9 @@ tag.text_after_until(Query.by(:br)) # the source between the tag and the next <b
 # Markdown: the page, or any part of it
 doc.markdown                                  # headings, lists, links, tables, code, emphasis
 doc.css_first("article").markdown(links: false, images: false)
+
+# structured data: the products, offers, breadcrumbs... of the JSON-LD blocks
+doc.json_ld.find("Product")&.item("offers")&.decimal("price")
 ```
 
 Queries: `Query.by(:div)`, `Query.by("custom-tag")` or `Query.any`, then `.has_class`, `.id`, `.attr`, `.text`,
@@ -212,6 +215,50 @@ doc.css_first("article").sanitize                    # one part of the page
   closed. Sanitizing it again changes nothing. Linear time on any markup (100,000 nested or unclosed tags: see
   `test/sanitize_hardening_test.rb`). `Html.sanitize` has no page URL and gives `nil` for `nil`, `""` for `""`.
 
+## Structured data (JSON-LD)
+
+`json_ld` reads the `<script type="application/ld+json">` blocks of a page: the products, offers, breadcrumbs, articles
+and organizations it describes for search engines. The items, their values and what every getter gives are those of
+`JsonLd()` in the .NET version.
+
+```ruby
+data = FastHtmlParser.parse(html, "https://shop.example.com/p/1").json_ld
+
+if (product = data.find("Product"))               # at the top, in "@graph" or inside another item
+  offer = product.item("offers")
+  puts "#{product.string('name')}: #{offer&.decimal('price')} #{offer&.string('priceCurrency')}"
+  puts product.url("image")                       # absolute with the page URL, from a string or an ImageObject
+end
+data.find("BreadcrumbList")&.items("itemListElement")&.each do |crumb|
+  puts crumb.string("name") || crumb.item("item")&.string("name")
+end
+FastHtmlParser::Html.json_ld(html, url)           # the same from a string; StructuredData::EMPTY for nil and ""
+```
+
+- `StructuredData#items` are the items at the top of the blocks (arrays and `"@graph"` opened); `find` / `find_all`
+  find a type at any depth (compared without the schema.org prefix and the case: `"product"` finds
+  `"https://schema.org/Product"`, not `"ProductGroup"`), `find_by_id` and `items` follow `{"@id"}` references.
+  `errors` names the blocks that could not be read (`position`: the byte offset of `<script`, `message`); nothing is
+  raised.
+- `StructuredItem`: `types` (schema.org prefixes stripped), `id`, `position`, `source` (`:json_ld`), `is?(type)`,
+  `has?(name)`, and getters that take the different ways sites write one thing: `string` / `strings` (a string trimmed
+  and with `&amp;` decoded, a number as written, the first of an array, the `"@value"` of a value object), `decimal`
+  (`1990`, `"1990"`, `"1 990,50"` and `"1,990.50"` all give a `BigDecimal`; `decimal_text` gives it as .NET writes the
+  decimal, `"1990.50"`), `url` / `urls` (absolute, from a string or the `url`, `contentUrl` or `@id` of an item),
+  `item` / `items`.
+- `value` is the item as the page wrote it, a `JsonObject`: the properties in order, a property given twice kept
+  twice (`[]` gives the last one, as `.NET` does), numbers as `JsonNumber` with their text (`1.50` stays `1.50`),
+  `to_json` and `to_h`. The library has its own JSON reader: it takes exactly what System.Text.Json takes with the
+  options of the .NET version (trailing commas, comments, several values one after another, a depth of 64; no `NaN`,
+  no single quotes), which Ruby's `JSON.parse` does not (it keeps only the last of repeated properties, and turns
+  numbers into Float or Integer).
+- A block that is not JSON is read again with the usual mistakes put right: raw line breaks, tabs and bad escapes
+  (`\'`) in strings, trailing commas and semicolons, `<!-- -->` and CDATA around it, several objects with commas
+  between them, the whole block escaped as HTML (`{&quot;@type&quot;:...}`).
+- The items have the form of JSON-LD whatever the source: microdata and Open Graph will come as calls of their own.
+- `decimal` loads the bigdecimal gem when it is first called (it comes with Ruby; under Bundler on Ruby 3.4 and later
+  add `gem "bigdecimal"` to the Gemfile). The library itself still has no dependencies.
+
 ## Strings and positions
 
 The page is read as UTF-8 bytes, whatever the encoding of the String you pass (the string itself is not changed), and
@@ -252,6 +299,16 @@ page cut off, and copies saved with CR LF and with a lone CR.
   `main`, `table`, lists, quotes, `pre`, `form`, `p`) with and without links: all 613 pages byte for byte. The unit
   tests of the .NET Markdown (`test/markdown_test.rb`, 121 cases) and the Markdown that .NET saves next to the 14 test
   pages pass as well.
+- `test_json_ld_*` in the same file: every item of `json_ld` (types, id, position, the value compared as JSON with the
+  numbers as written and the properties in order) with what every getter gives for each of its properties, the
+  positions of the blocks that could not be read, `find_all` for every type and `find_by_id` for every id on the page:
+  all 613 pages identical. The unit tests of the .NET version (`JsonLdTests`) pass as well (`test/json_ld_test.rb`).
+  Checked besides against the .NET library itself on random input: the JSON reader and the decimal of numbers on
+  24,000 random texts (deep nesting, comments, broken numbers, 30-digit decimals rounded as .NET rounds them),
+  `decimal` of 8,000 random strings, and 900 random pages of broken, escaped and nested blocks, with no difference.
+  What may differ: a URL with both an invalid `%` escape and a character outside the BMP (.NET escapes it oddly), and
+  a few other URLs that no page writes (`\\host` shares with odd characters, `#` inside a fragment with escapes); a
+  string with a lone surrogate escape (`"\ud800"`), which .NET refuses with an exception, is read with U+FFFD.
 - `test_sanitize_*` in the same file: `sanitize` of every page with the default options and with the two option sets of
   the .NET tool (every set and switch changed), `Html.sanitize` of the source, and `sanitize` of up to six blocks of
   each page: all 613 pages byte for byte. The XSS vectors and other unit tests of the .NET sanitizer pass as well
