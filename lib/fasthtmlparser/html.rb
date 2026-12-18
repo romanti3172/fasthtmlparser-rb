@@ -38,6 +38,14 @@ module FastHtmlParser
       HtmlDocument.parse(html.to_s).sanitize(options, **changes)
     end
 
+    # The JSON-LD of a page, as HtmlDocument#json_ld gives it; with the page URL, addresses are made absolute.
+    # StructuredData::EMPTY for nil and "".
+    def json_ld(html, url = "")
+      return StructuredData::EMPTY if html.nil? || html.to_s.empty?
+
+      HtmlDocument.parse(html.to_s, url.to_s).json_ld
+    end
+
     # Decodes the HTML character references in text (&amp;amp;, &amp;#169;, ...); CR LF and a lone CR become LF.
     def decode(text)
       Chars.u(Decode.decode(text.to_s.b, false))

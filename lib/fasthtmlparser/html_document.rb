@@ -182,6 +182,14 @@ module FastHtmlParser
       SanitizerWriter.sanitize_document(self, SanitizeOptions.resolve(options, changes))
     end
 
+    # The structured data of the page written as JSON-LD (<script type="application/ld+json">): the products, offers,
+    # breadcrumbs, articles and organizations it describes for search engines, as a StructuredData. Blocks that are not
+    # JSON are read again with the usual mistakes put right; what still fails is in StructuredData#errors. With a page
+    # URL, StructuredItem#url gives absolute addresses. See README, "Structured data (JSON-LD)".
+    def json_ld
+      JsonLdReader.read(self)
+    end
+
     # The tags that match a CSS selector (as querySelectorAll). Raises CssSelectorError on an invalid selector.
     def css(selector)
       CssQuery.cached(selector).all(self)
