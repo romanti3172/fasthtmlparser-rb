@@ -234,6 +234,47 @@ module FastHtmlParser
       out
     end
 
+    # Every attribute of the tag in source order, as a browser reads them (TagAttribute): names in lower case, values
+    # decoded, and of attributes with the same name only the first one (<a id=1 ID=2> has one id, "1"). Empty for a
+    # comment, a doctype or an XML declaration. `attributes.to_h` gives a Hash; attrs gives the names and values as
+    # written.
+    def attributes
+      out = []
+      return out unless CssQuery.element?(self)
+
+      seen = nil
+      s = AttrScanner.new(self)
+      while s.next?
+        raw_name = s.name
+        # duplicates compared as .NET's OrdinalIgnoreCase: by simple upper case
+        key = TagAttribute.upper_key(raw_name)
+        next if seen&.include?(key)
+
+        (seen ||= []) << key
+        name = Chars.u(TagAttribute.lower_name(raw_name))
+        raw = s.raw_value
+        value = Decode.needs_decoding?(raw) ? Decode.decode(raw, true) : raw
+        out << TagAttribute.new(name, Chars.u(value), @doc, s.value_start, s.value_length)
+      end
+      out
+    end
+
+    # ----- forms -----
+
+    # The form of the tag (HtmlForm): the tag itself when it is a <form>; for a control with form="id" the form with
+    # that id; otherwise the nearest enclosing <form>. nil when there is none.
+    def form
+      return HtmlForm.new(self) if @key == Forms::FORM
+
+      owner = Forms.owner(self)
+      owner.nil? ? nil : HtmlForm.new(owner)
+    end
+
+    # The forms inside the tag (HtmlForm), in document order.
+    def forms
+      find_all(Forms::FORM_QUERY).map { |f| HtmlForm.new(f) }
+    end
+
     # The link a browser follows: href decoded and made absolute against the page URL; an empty or missing href gives
     # the page URL.
     def href

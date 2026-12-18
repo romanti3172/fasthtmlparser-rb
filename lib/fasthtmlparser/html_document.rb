@@ -148,6 +148,11 @@ module FastHtmlParser
       query.find_all_in(self, 0, Float::INFINITY)
     end
 
+    # All forms of the document (HtmlForm), in document order.
+    def forms
+      find_all(Forms::FORM_QUERY).map { |f| HtmlForm.new(f) }
+    end
+
     # The tags that match a CSS selector (as querySelectorAll). Raises CssSelectorError on an invalid selector.
     def css(selector)
       CssQuery.cached(selector).all(self)
