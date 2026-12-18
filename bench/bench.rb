@@ -1,16 +1,17 @@
 # frozen_string_literal: true
 
 # Benchmarks of fasthtmlparser against Nokogiri (libxml2's HTML4 parser and the HTML5 parser gumbo) and Oga: parsing
-# pages, and scraping records (parse + extract). Every scraper is first checked to return exactly the same records.
+# pages, scraping records (parse + extract), and converting a page to Markdown against reverse_markdown (on
+# Nokogiri). Every scraper is first checked to return exactly the same records.
 #
 #   bundle install          (in this folder)
-#   bundle exec ruby bench.rb [seconds per measurement, default 2]
+#   bundle exec ruby bench.rb [seconds per measurement, default 2] [sections, default parse,scrape,markdown]
 #
 # The library itself is loaded from ../lib (the Gemfile points there), so the benchmark always runs the working copy.
 
 require "fasthtmlparser"
 require "nokogiri"
-require "oga"
+require "reverse_markdown"
 
 TESTDATA = File.expand_path("../testdata", __dir__)
 
@@ -43,6 +44,24 @@ def measure(seconds)
     samples << (now - t) / 1000.0 / batch
   end
   samples.sort[samples.size / 2]
+end
+
+# Memory allocated by one call, with the GC off: Ruby objects (40 bytes each) and what was malloc'ed besides (string
+# and array buffers; Nokogiri gives libxml2 Ruby's malloc). In KB.
+def allocated_kb
+  GC.start
+  GC.disable
+  before = GC.stat
+  yield
+  after = GC.stat
+  GC.enable
+  objects = after[:total_allocated_objects] - before[:total_allocated_objects]
+  malloced = after[:malloc_increase_bytes] - before[:malloc_increase_bytes]
+  (objects * 40 + malloced) / 1024.0
+end
+
+def fmt_kb(kb)
+  kb >= 1024 ? format("%.1f MB", kb / 1024) : format("%d KB", kb.round)
 end
 
 def fmt(us)
@@ -155,6 +174,12 @@ QUOTE_SCRAPERS = {
   end
 }.freeze
 
+# From the HTML string to the Markdown string, parsing included.
+MARKDOWN = {
+  "fasthtmlparser" => ->(p) { FastHtmlParser.parse(p).markdown },
+  "reverse_markdown" => ->(p) { ReverseMarkdown.convert(p, unknown_tags: :bypass, github_flavored: true) }
+}.freeze
+
 PARSERS = {
   "fasthtmlparser" => ->(p) { FastHtmlParser.parse(p) },
   "Nokogiri HTML4" => ->(p) { Nokogiri::HTML4(p) },
@@ -190,15 +215,28 @@ def main(argv)
     ["books without `</li>` `</p>`", books.gsub("</li>", "").gsub("</p>", "")]
   ]
 
-  n_books = check_same_records("books", books, BOOK_SCRAPERS)
-  n_quotes = check_same_records("quotes", quotes, QUOTE_SCRAPERS)
-  puts "every scraper returns the same records (books: #{n_books}, quotes: #{n_quotes})"
-  puts
+  sections = (argv[1] || "parse,scrape,markdown").split(",")
+  parse_and_scrape = sections.include?("parse") || sections.include?("scrape")
+  if parse_and_scrape
+    require "oga" # only there: its native part needs a C toolchain on Windows
+    n_books = check_same_records("books", books, BOOK_SCRAPERS)
+    n_quotes = check_same_records("quotes", quotes, QUOTE_SCRAPERS)
+    puts "every scraper returns the same records (books: #{n_books}, quotes: #{n_quotes})"
+    puts
+  end
   jit = defined?(RubyVM::YJIT) && RubyVM::YJIT.enabled? ? "YJIT on" : "no JIT"
   puts "Ruby #{RUBY_VERSION} (#{RUBY_PLATFORM}, #{jit}), Nokogiri #{Nokogiri::VERSION} " \
-       "(libxml2 #{Nokogiri::VERSION_INFO.dig('libxml', 'loaded')}), Oga #{Oga::VERSION}; median time per call"
+       "(libxml2 #{Nokogiri::VERSION_INFO.dig('libxml', 'loaded')})" \
+       "#{", Oga #{Oga::VERSION}" if parse_and_scrape}, reverse_markdown #{Gem.loaded_specs['reverse_markdown'].version}; " \
+       "median time per call"
   puts
 
+  bench_parse(seconds, pages) if sections.include?("parse")
+  bench_scrape(seconds, books, quotes) if sections.include?("scrape")
+  bench_markdown(seconds, pages) if sections.include?("markdown")
+end
+
+def bench_parse(seconds, pages)
   puts "Parse a page:"
   puts
   puts "| Page | #{PARSERS.keys.join(' | ')} |"
@@ -212,7 +250,9 @@ def main(argv)
     puts "| #{label} | #{cells.map { |c| c == best ? "**#{fmt(c)}**" : fmt(c) }.join(' | ')} |"
   end
   puts
+end
 
+def bench_scrape(seconds, books, quotes)
   puts "Scrape a page (parse + extract the records):"
   puts
   puts "| Task | Time |"
@@ -221,6 +261,26 @@ def main(argv)
     scrapers.each do |label, scraper|
       puts "| #{name}, #{label} | #{fmt(measure(seconds) { scraper.call(page) })} |"
     end
+  end
+  puts
+end
+
+def bench_markdown(seconds, pages)
+  puts "Convert a page to Markdown (parse + convert; time, and memory allocated per call):"
+  puts
+  puts "| Page | #{MARKDOWN.keys.join(' | ')} |"
+  puts "|---|#{'---:|' * MARKDOWN.size}"
+  # not "books x10": Nokogiri keeps only the first of ten <html> documents, so reverse_markdown converts a tenth of it
+  pages.first(3).each do |label, page|
+    raise "#{label}: no Markdown" if MARKDOWN.values.any? { |convert| convert.call(page).strip.empty? }
+
+    times = MARKDOWN.values.map { |convert| measure(seconds) { convert.call(page) } }
+    memory = MARKDOWN.values.map { |convert| allocated_kb { convert.call(page) } }
+    cells = times.zip(memory).each_with_index.map do |(t, kb), i|
+      ratio = i.zero? ? "" : format(" (%.0fx)", t / times[0])
+      "#{fmt(t)}#{ratio}, #{fmt_kb(kb)}"
+    end
+    puts "| #{label} | #{cells.join(' | ')} |"
   end
 end
 

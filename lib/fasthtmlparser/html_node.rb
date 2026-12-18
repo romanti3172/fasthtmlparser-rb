@@ -275,6 +275,14 @@ module FastHtmlParser
       find_all(Forms::FORM_QUERY).map { |f| HtmlForm.new(f) }
     end
 
+    # ----- Markdown -----
+
+    # The tag as Markdown: the tag itself with its content, so a heading gives "## Title", a link "[text](address)",
+    # a table a table; "" when nothing in it is shown. Options as HtmlDocument#markdown.
+    def markdown(links: true, images: true)
+      MarkdownConverter.convert_node(self, links, images)
+    end
+
     # The link a browser follows: href decoded and made absolute against the page URL; an empty or missing href gives
     # the page URL.
     def href

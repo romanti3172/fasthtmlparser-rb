@@ -176,8 +176,10 @@ module FastHtmlParser
       u.raw_path = escape(u.path, MODE_PATH) == p ? Chars::EMPTY : p
     end
 
+    # The path as written when it reads back as the path: System.Uri keeps the chars of a path as they are written
+    # ("a b(c)" stays, "%28" stays), where net/url would escape all of it once one char needs escaping.
     def escaped_path(u)
-      if !u.raw_path.empty? && valid_encoded?(u.raw_path, MODE_PATH)
+      unless u.raw_path.empty?
         begin
           return u.raw_path if unescape(u.raw_path, MODE_PATH) == u.path
         rescue UrlError
@@ -271,17 +273,13 @@ module FastHtmlParser
         rest = rest.byteslice(0, q)
       end
 
-      unless rest.start_with?("/")
-        unless u.scheme.empty?
-          # rootless paths are opaque (RFC 3986)
-          u.opaque = rest
-          return u
-        end
-        # a relative-path reference: the first segment cannot contain ':'
-        slash = rest.index("/")
-        first = slash.nil? ? rest : rest.byteslice(0, slash)
-        raise UrlError, "first path segment in URL cannot contain colon" if first.include?(":")
+      if !rest.start_with?("/") && !u.scheme.empty?
+        # rootless paths are opaque (RFC 3986)
+        u.opaque = rest
+        return u
       end
+      # A relative-path reference whose first segment has a ':' ("1a:b", "a b:c"): net/url refuses it, System.Uri
+      # reads it as a path, as a browser does.
 
       if (!u.scheme.empty? || !rest.start_with?("///")) && rest.start_with?("//")
         authority = rest.byteslice(2, rest.bytesize - 2)
@@ -478,13 +476,28 @@ module FastHtmlParser
       return page_url.dup if raw.empty?
 
       link = Decode.needs_decoding?(raw) ? Decode.decode(raw, true) : raw
-      return link if base.nil? || absolute_link?(link)
+      return link if base.nil?
+
+      # System.Uri keeps control chars (a tab, a line break written as "&#10;") where net/url refuses the URL: they
+      # stand in for themselves as private-use chars, which a path keeps as they are.
+      protect = CONTROL.match?(link) && !link.include?(PROTECTED_LEAD)
+      link = link.gsub(CONTROL) { |c| Chars.utf8(PROTECTED_BASE + c.getbyte(0)) } if protect
+      return(protect ? unprotect(link) : link) if absolute_link?(link)
 
       begin
-        display_string(resolve_reference(base, parse_url(Chars.trim_space(link))))
+        resolved = display_string(resolve_reference(base, parse_url(Chars.trim_space(link))))
+        protect ? unprotect(resolved) : resolved
       rescue UrlError
-        link
+        protect ? unprotect(link) : link
       end
+    end
+
+    PROTECTED_BASE = 0xF700
+    PROTECTED_LEAD = "\xEF\x9C".b.freeze # U+F700..U+F73F
+    PROTECTED = /\xEF\x9C[\x80-\xBF]/n
+
+    def unprotect(s)
+      s.gsub(PROTECTED) { |c| (Chars.code_point(c) - PROTECTED_BASE).chr }
     end
 
     # Everything after the first ':' of a link with the scheme (mailto, tel), or "".

@@ -12,11 +12,16 @@ module FastHtmlParser
     # an attribute name ends at whitespace, '=', '/' or '>'
     ATTR_NAME = %r{[^\t-\r =/>]*+}n
 
-    def initialize(node)
-      @src = node.doc.source_bytes
-      @end = Attrs.open_tag_end(node)
-      @ss = StringScanner.new(@src)
-      i = node.start + 1
+    def initialize(node, src = nil, tag_start = 0, open_tag_end = 0, scanner = nil)
+      if node
+        src = node.doc.source_bytes
+        tag_start = node.start
+        open_tag_end = Attrs.open_tag_end(node)
+      end
+      @src = src
+      @end = open_tag_end < src.bytesize ? open_tag_end : src.bytesize
+      @ss = scanner || StringScanner.new(@src)
+      i = tag_start + 1
       if i < @end
         @ss.pos = i
         @ss.skip(NAME_END)
@@ -28,6 +33,12 @@ module FastHtmlParser
       @name_length = 0
       @value_start = -1 # -1: no value
       @value_length = 0
+    end
+
+    # The attributes of a tag without an HtmlNode: its opening '<' and the '>' that ends the opening tag.
+    # A StringScanner on src may be given to be used again.
+    def self.at(src, tag_start, open_tag_end, scanner = nil)
+      new(nil, src, tag_start, open_tag_end, scanner)
     end
 
     # Moves to the next attribute; false at the end of the tag.
