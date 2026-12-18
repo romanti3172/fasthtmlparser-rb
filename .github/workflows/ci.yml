@@ -22,11 +22,21 @@ jobs:
             ruby: '4.0'
     steps:
       - uses: actions/checkout@v7
+      # the 130 test pages of Mozilla Readability for the Article() data (testdata/features/expected-articles); pinned
+      # to a commit whose page list matches the expected files
+      - uses: actions/checkout@v7
+        with:
+          repository: mozilla/readability
+          ref: ab4027a8b37669745016869a37a504727992b2ba
+          path: readability
+          fetch-depth: 1
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: ${{ matrix.ruby }}
           bundler-cache: true
       - run: bundle exec rake test
+        env:
+          FHP_READABILITY_PAGES: ${{ github.workspace }}/readability/test/test-pages
       - run: gem build fasthtmlparser.gemspec
 
   # the tables and shortcuts generated from the C# sources are up to date
@@ -56,5 +66,13 @@ jobs:
           ruby-version: '4.0'
           bundler-cache: true
           working-directory: bench
+      - uses: actions/checkout@v7
+        with:
+          repository: mozilla/readability
+          ref: ab4027a8b37669745016869a37a504727992b2ba
+          path: readability
+          fetch-depth: 1
       - run: bundle exec ruby bench.rb 0.05
         working-directory: bench
+        env:
+          FHP_READABILITY_PAGES: ${{ github.workspace }}/readability/test/test-pages

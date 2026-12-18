@@ -123,7 +123,9 @@ module FastHtmlParser
           text = text.sub(LEADING_SPACE, "") if out.empty?
         else
           text = text.gsub(SPACE_RUNS, SP)
-          text = text.byteslice(1, text.bytesize - 1) if text.start_with?(SP) && (out.empty? || TRAILING_SPACE.match?(out))
+          # (the last char looked at, not a regex: TRAILING_SPACE would read all of out for each piece)
+          text = text.byteslice(1, text.bytesize - 1) if text.start_with?(SP) &&
+                                                        (out.empty? || Chars.space_before(out, out.bytesize, 0) > 0)
         end
         out << text
       end

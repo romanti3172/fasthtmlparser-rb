@@ -206,6 +206,13 @@ module FastHtmlParser
     %w[h1 h2 h3 h4 h5 h6 th].each { |n| INITIAL_SCORES[K[n]] = -5 }
     INITIAL_SCORES.freeze
 
+    # the attributes read_attributes reads, by the length of the name: the first letters (in lower case)
+    NAME_STARTS = Array.new(12)
+    %w[class style id hidden aria-hidden role href aria-modal summary datatable rel itemprop].each do |n|
+      (NAME_STARTS[n.size] ||= []) << n.getbyte(0)
+    end
+    NAME_STARTS.freeze
+
     UNLIKELY_ROLES = %w[menu menubar complementary navigation alert alertdialog dialog].freeze
 
     # What the article keeps: the tags and attributes of content, no classes, ids or styles.
@@ -243,6 +250,7 @@ module FastHtmlParser
     OTHER_COMMAS = /\xD8\x8C|\xEF\xB9\x90|\xEF\xB8[\x90\x91]|\xE2\xB9\x81|\xE2\xB8[\xB4\xB2]|\xEF\xBC\x8C/n
     COMMA_POINTS = [0x2c, 0x60c, 0xfe50, 0xfe10, 0xfe11, 0x2e41, 0x2e34, 0x2e32, 0xff0c].freeze
     MARKUP_OR_REF = /[<&]/n
+    ASCII_SPACES = /[\t-\r ]*/n
     SPACE_RUNS = Chars::SPACE_RUNS
     SPACE_BYTE = Chars::SPACE_BYTE
     LEADING_SPACE = Regexp.new("\\A#{Chars::UNICODE_SPACE}+".b, Regexp::NOENCODING)
@@ -641,9 +649,13 @@ module FastHtmlParser
         modal = false
         dialog = false
         while scanner.next?
+          # only the names read here are taken from the source: by length and first letter
+          length = scanner.name_length
+          next unless length < 12 && NAME_STARTS[length]&.include?(src.getbyte(scanner.name_start) | 0x20)
+
           name = scanner.name
           value = scanner.raw_value
-          case name.bytesize
+          case length
           when 5
             if name.casecmp?("class")
               @class[i] ||= ArticleExtractor.decode(value)
@@ -930,6 +942,14 @@ module FastHtmlParser
       size = @src.bytesize
       to = size if to > size
       return if to <= from
+
+      # most gaps are the whitespace between two tags: one char
+      ss = (@gap_scanner ||= StringScanner.new(@src))
+      ss.pos = from
+      if from + ss.skip(ASCII_SPACES) >= to
+        owner.own += 1
+        return
+      end
 
       text = @src.byteslice(from, to - from)
       n = text.bytesize

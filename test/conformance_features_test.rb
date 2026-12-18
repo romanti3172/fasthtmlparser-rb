@@ -53,6 +53,7 @@ class ConformanceFeaturesTest < Minitest::Test
 
   if READABILITY_PAGES.empty? || !Dir.exist?(READABILITY_PAGES)
     def test_mozilla_pages
+      flunk "FHP_READABILITY_PAGES: no folder #{READABILITY_PAGES}" unless READABILITY_PAGES.empty?
       skip "FHP_READABILITY_PAGES is not set: see the comment of this test"
     end
   else

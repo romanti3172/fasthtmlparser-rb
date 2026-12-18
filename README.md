@@ -12,8 +12,9 @@ ask for them, and the values are substrings of the page.
 
 Ported so far: the parser, attributes (`attributes` too), HTML5 entities, visible text and text with line breaks,
 `find` / `find_all` and `Query`, navigation, links, XPath 1.0, CSS selectors, the one-call shortcuts, **forms**
-(`form`, `forms`, the fields a browser submits) and **HTML to Markdown** (`markdown`). Sanitize, JSON-LD and
-`Article()` of the .NET version are not ported yet. There are also
+(`form`, `forms`, the fields a browser submits), **HTML to Markdown** (`markdown`), **sanitizing** (`sanitize`),
+**JSON-LD** (`json_ld`) and **article extraction** (`article`, Mozilla's Readability): every feature of the .NET
+version, with the same results. There are also
 ports for [Go](https://github.com/romanti3172/fasthtmlparser),
 [JavaScript](https://github.com/romanti3172/fasthtmlparser-js), [Rust](https://github.com/romanti3172/fasthtmlparser-rs),
 [Python](https://github.com/romanti3172/fasthtmlparser-py), [Java](https://github.com/romanti3172/fasthtmlparser-java)
@@ -84,6 +85,9 @@ doc.css_first("article").markdown(links: false, images: false)
 
 # structured data: the products, offers, breadcrumbs... of the JSON-LD blocks
 doc.json_ld.find("Product")&.item("offers")&.decimal("price")
+
+# the article of the page, as the reader view of Firefox finds it
+doc.article&.markdown if doc.probably_readable?
 ```
 
 Queries: `Query.by(:div)`, `Query.by("custom-tag")` or `Query.any`, then `.has_class`, `.id`, `.attr`, `.text`,
@@ -215,6 +219,41 @@ doc.css_first("article").sanitize                    # one part of the page
   closed. Sanitizing it again changes nothing. Linear time on any markup (100,000 nested or unclosed tags: see
   `test/sanitize_hardening_test.rb`). `Html.sanitize` has no page URL and gives `nil` for `nil`, `""` for `""`.
 
+## Article extraction
+
+`article` finds the main content of a page, by the method of Mozilla's Readability (the reader view of Firefox): the
+article without the menus, sidebars, comments, ads and footers around it. The result is that of `Article()` in the
+.NET version, field for field.
+
+```ruby
+doc = FastHtmlParser.parse(html, "https://example.com/news/2026/11/foxes")
+
+if doc.probably_readable? && (article = doc.article)   # the quick test passes over lists and search pages
+  puts "#{article.title} by #{article.byline}, #{article.published_time}"
+  markdown = article.markdown       # for a language model
+  clean = article.content           # clean HTML, safe to show
+end
+FastHtmlParser::Html.article(html, url)               # the same from a string; nil for nil and ""
+FastHtmlParser::Html.probably_readable?(html, min_content_length: 140, min_score: 20)
+```
+
+- `ReadableArticle`: `title`, `byline`, `excerpt`, `site_name`, `published_time`, `image` from JSON-LD, Open Graph,
+  Twitter and Dublin Core metadata, or from the page itself (`<title>` without the site name, a byline, the first
+  paragraph); `language` from `<html lang>`; `nil` when not found. `{"@id"}` references of the JSON-LD are not followed
+  here (the publisher they lead to is often the company rather than the site): `og:site_name` and `og:image` come next.
+  `image` is an `http` / `https` address only, absolute with the page URL.
+- `content` is the article as clean HTML, written by `sanitize`: paragraphs, headings, lists, tables of data, links,
+  images (lazy ones from `data-src`) and code, absolute with the page URL; `markdown` and `text_content` (its text with
+  paragraphs and lines, `"\n"`) are made from it. `length` is the length of `text_content` in UTF-16 code units, as
+  .NET counts.
+- The page is not changed: what Readability removes is marked in the tag list and the text is counted in one pass;
+  linear time on any markup (`test/article_hardening_test.rb`). `article` is `nil` for a page in which no text was
+  found.
+- `probably_readable?` is Readability's `isProbablyReaderable`: enough paragraphs of shown text outside the parts that
+  look like sidebars or comments. Much faster than `article`.
+- On the 130 test pages of Mozilla Readability the text of the article matches Readability's own at 0.99 (mean F1 by
+  words; ruby-readability: 0.89).
+
 ## Structured data (JSON-LD)
 
 `json_ld` reads the `<script type="application/ld+json">` blocks of a page: the products, offers, breadcrumbs, articles
@@ -268,8 +307,9 @@ the Go, Rust, Python and PHP ports: `doc.source.byteslice(tag.start, tag.end - t
 against the same numbers.) XPath counts as .NET does: `string-length()` gives UTF-16 units (an emoji is 2),
 `substring()` and `translate()` work on characters. Broken UTF-8 does not raise: the bytes are kept as they are.
 
-Intended differences from .NET: `text_line_breaks` joins lines with `"\n"` on every OS (.NET uses
-`Environment.NewLine`), and a missing value is `""` where .NET returns null. Links resolved against the page are
+Intended differences from .NET: `text_line_breaks` and `ReadableArticle#text_content` join lines with `"\n"` on every
+OS (.NET uses `Environment.NewLine`, so its `ReadableArticle.Length` counts two chars for each line break on Windows),
+and a missing value is `""` where .NET returns null. Links resolved against the page are
 written as .NET's `System.Uri` writes them (host in lower case, no default port, readable escapes); absolute links are
 returned as written.
 
@@ -313,6 +353,11 @@ page cut off, and copies saved with CR LF and with a lone CR.
   the .NET tool (every set and switch changed), `Html.sanitize` of the source, and `sanitize` of up to six blocks of
   each page: all 613 pages byte for byte. The XSS vectors and other unit tests of the .NET sanitizer pass as well
   (`test/sanitize_test.rb`), with random broken markup checked for allowed output and idempotence.
+- `test_article_*` in the same file: `probably_readable?` and every field of `article` (title, byline, excerpt, site
+  name, published time, image, language, content, text content, length) on all 613 pages byte for byte; and
+  `test_mozilla_article_*` the same on the 130 test pages of Mozilla Readability (the pages stay in that repository:
+  clone github.com/mozilla/readability and set `FHP_READABILITY_PAGES` to its `test/test-pages`; CI does). The unit
+  tests of the .NET version (`ArticleTests`) pass as well (`test/article_test.rb`).
 
 All pass on Ruby 3.2 and 4.0, with one documented exception: on the page nested 600 levels deep, where the .NET result
 depends on the order of an unstable sort.

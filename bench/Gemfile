@@ -9,6 +9,7 @@ gem "reverse_markdown", "~> 3.0"
 gem "sanitize", "~> 7.0"
 gem "loofah", "~> 2.24"
 gem "rails-html-sanitizer", "~> 1.6"
+gem "ruby-readability", "~> 0.7", require: "readability"
 
 # only for the parse and scrape sections; its native part needs a C toolchain (on Windows: BUNDLE_WITHOUT=oga)
 group :oga do
