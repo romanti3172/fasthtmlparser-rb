@@ -308,8 +308,7 @@ against the same numbers.) XPath counts as .NET does: `string-length()` gives UT
 `substring()` and `translate()` work on characters. Broken UTF-8 does not raise: the bytes are kept as they are.
 
 Intended differences from .NET: `text_line_breaks` and `ReadableArticle#text_content` join lines with `"\n"` on every
-OS (.NET uses `Environment.NewLine`, so its `ReadableArticle.Length` counts two chars for each line break on Windows),
-and a missing value is `""` where .NET returns null. Links resolved against the page are
+OS (.NET uses `Environment.NewLine`; its `ReadableArticle.Length` counts `"\n"` on every OS, as here), and a missing value is `""` where .NET returns null. Links resolved against the page are
 written as .NET's `System.Uri` writes them (host in lower case, no default port, readable escapes); absolute links are
 returned as written.
 
