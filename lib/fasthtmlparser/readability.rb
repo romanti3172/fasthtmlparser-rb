@@ -61,8 +61,7 @@ module FastHtmlParser
     end
 
     # The length of text_content in UTF-16 code units, as .NET counts (the same as text_content.length unless the
-    # text has chars outside the Basic Multilingual Plane, such as emoji). Lines end with "\n" here; .NET on Windows
-    # ends them with "\r\n" and counts two chars for each.
+    # text has chars outside the Basic Multilingual Plane, such as emoji).
     def length
       Chars.utf16_length(text_content.b)
     end

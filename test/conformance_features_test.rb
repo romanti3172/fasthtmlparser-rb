@@ -239,8 +239,6 @@ class ConformanceFeaturesTest < Minitest::Test
     else
       want["article"].each do |field, value|
         next if got["article"][field] == value
-        # .NET's Length counts Environment.NewLine: "\r\n" on Windows, where the data was made, "\n" here
-        next if field == "length" && value == got["article"][field] + want["article"]["textContent"].count("\n")
 
         problems << "#{field}:\n  ruby: #{clip(got['article'][field])}\n  .net: #{clip(value)}"
       end

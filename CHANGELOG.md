@@ -56,7 +56,8 @@ Bringing the port up to z3l.FastHtmlParser 1.9 (to be released as 1.10.0 with th
   Readability's quick test. The page is not changed (what Readability removes is marked in the tag list), linear time
   on any markup (`test/article_hardening_test.rb`). Identical to the .NET version on the 613 conformance pages
   (`test_article_*`) and on the 130 test pages of Mozilla Readability (`test_mozilla_article_*`, with
-  `FHP_READABILITY_PAGES`; CI clones the pages), and its unit tests (`test/article_test.rb`). The benchmark has an
+  `FHP_READABILITY_PAGES`; CI clones the pages), and its unit tests (`test/article_test.rb`). `length` is compared
+  as it is: the .NET data now counts a line break as one char on every OS (it counted `"\r\n"` on Windows). The benchmark has an
   article section against ruby-readability.
 - Links resolved against the page: a DEL character in a link is kept (it came out as U+F77F), and escaped bytes of
   U+FFFD, C1 controls and private-use characters stay escaped, as `System.Uri` writes them; the other escaped
