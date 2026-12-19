@@ -3,11 +3,14 @@
 # Benchmarks of fasthtmlparser against Nokogiri (libxml2's HTML4 parser and the HTML5 parser gumbo) and Oga: parsing
 # pages, scraping records (parse + extract), converting a page to Markdown against reverse_markdown (on Nokogiri), and
 # sanitizing untrusted HTML against the sanitize gem (Sanitize::Config::RELAXED), Loofah and rails-html-sanitizer (all
-# on Nokogiri), and reading the JSON-LD of a page against Nokogiri + JSON.parse of its blocks. Every scraper is first
-# checked to return exactly the same records.
+# on Nokogiri), reading the JSON-LD of a page against Nokogiri + JSON.parse of its blocks, and taking the article of a
+# page against ruby-readability (on Nokogiri). Every scraper is first checked to return exactly the same records.
 #
 #   bundle install          (in this folder)
-#   bundle exec ruby bench.rb [seconds per measurement, default 2] [sections, default parse,scrape,markdown,sanitize,jsonld]
+#   bundle exec ruby bench.rb [seconds per measurement, default 2] [sections, default parse,scrape,markdown,sanitize,jsonld,article]
+#
+# The article section runs on the 130 test pages of Mozilla Readability: clone github.com/mozilla/readability and set
+# FHP_READABILITY_PAGES to its test/test-pages folder (the section is left out without it).
 #
 # The library itself is loaded from ../lib (the Gemfile points there), so the benchmark always runs the working copy.
 
@@ -18,6 +21,7 @@ require "sanitize"
 require "loofah"
 require "rails-html-sanitizer"
 require "json"
+require "readability"
 
 TESTDATA = File.expand_path("../testdata", __dir__)
 
@@ -240,7 +244,7 @@ def main(argv)
     ["books without `</li>` `</p>`", books.gsub("</li>", "").gsub("</p>", "")]
   ]
 
-  sections = (argv[1] || "parse,scrape,markdown,sanitize,jsonld").split(",")
+  sections = (argv[1] || "parse,scrape,markdown,sanitize,jsonld,article").split(",")
   parse_and_scrape = sections.include?("parse") || sections.include?("scrape")
   if parse_and_scrape
     require "oga" # only there: its native part needs a C toolchain on Windows
@@ -254,7 +258,8 @@ def main(argv)
        "(libxml2 #{Nokogiri::VERSION_INFO.dig('libxml', 'loaded')})" \
        "#{", Oga #{Oga::VERSION}" if parse_and_scrape}, reverse_markdown #{Gem.loaded_specs['reverse_markdown'].version}, " \
        "sanitize #{Sanitize::VERSION}, Loofah #{Loofah::VERSION}, " \
-       "rails-html-sanitizer #{Gem.loaded_specs['rails-html-sanitizer'].version}; " \
+       "rails-html-sanitizer #{Gem.loaded_specs['rails-html-sanitizer'].version}, " \
+       "ruby-readability #{Gem.loaded_specs['ruby-readability'].version}; " \
        "median time per call"
   puts
 
@@ -263,7 +268,86 @@ def main(argv)
   bench_markdown(seconds, pages) if sections.include?("markdown")
   bench_sanitize(seconds, [["a comment, #{COMMENT.bytesize} B", COMMENT]] + pages.first(3)) if sections.include?("sanitize")
   bench_json_ld(seconds, [["laptops + JSON-LD", with_json_ld(laptops)], ["books + JSON-LD", with_json_ld(books)]]) if sections.include?("jsonld")
+  bench_article(seconds) if sections.include?("article")
 end
+
+# ----- the article of a page -----
+
+ARTICLE_URL = "http://fakehost/test/page.html"
+
+# From the HTML string to the article (parse included): its clean HTML and its title.
+ARTICLES = {
+  "fasthtmlparser article" => lambda { |p|
+    a = FastHtmlParser.parse(p, ARTICLE_URL).article
+    [a&.content.to_s, a&.title]
+  },
+  "ruby-readability" => lambda { |p|
+    d = Readability::Document.new(p)
+    [d.content.to_s, d.title]
+  }
+}.freeze
+
+# The words of a text in lower case, and how many of them two texts share (F1), as the .NET tests compare articles.
+def words(text)
+  text.downcase.split(/[^\p{L}\p{Mn}\p{Nd}\p{Pc}]+/).reject(&:empty?)
+end
+
+def f1(actual, expected)
+  a = words(actual)
+  e = words(expected)
+  return 1.0 if a.empty? && e.empty?
+
+  bag = Hash.new(0)
+  e.each { |w| bag[w] += 1 }
+  common = a.count { |w| bag[w].positive? && (bag[w] -= 1) >= 0 }
+  return 0.0 if common.zero?
+
+  precision = common.to_f / a.size
+  recall = common.to_f / e.size
+  2 * precision * recall / (precision + recall)
+end
+
+# The pages of the .NET README, and all of them.
+ARTICLE_PAGES = [["Ars Technica", "ars-1"], ["Medium", "medium-1"], ["Wikipedia", "wikipedia"],
+                 ["New York Times", "nytimes-1"], ["The Guardian", "guardian-1"]].freeze
+
+def bench_article(seconds)
+  root = ENV.fetch("FHP_READABILITY_PAGES", "")
+  return puts("\n(article: FHP_READABILITY_PAGES is not set)") if root.empty? || !Dir.exist?(root)
+
+  dirs = Dir.children(root).sort.select { |d| File.exist?(File.join(root, d, "source.html")) }
+  source = ->(d) { File.binread(File.join(root, d, "source.html")).force_encoding(Encoding::UTF_8) }
+  pages = dirs.map(&source)
+  expected = dirs.map { |d| FastHtmlParser::Html.to_text(File.binread(File.join(root, d, "expected.html"))) }
+
+  puts
+  puts "Take the article of a page (parse + extract the article, its title and metadata; time, and memory allocated " \
+       "per call; the test pages of Mozilla Readability):"
+  puts
+  puts "| Page | #{ARTICLES.keys.join(' | ')} | fasthtmlparser probably_readable? |"
+  puts "|---|#{'---:|' * (ARTICLES.size + 1)}"
+  rows = ARTICLE_PAGES.map { |label, d| ["#{label}, #{source.call(d).bytesize / 1024} KB", [source.call(d)]] }
+  rows << ["all #{pages.size} pages, #{pages.sum(&:bytesize) / 1024 / 1024} MB", pages]
+  rows.each do |label, list|
+    times = ARTICLES.values.map { |take| measure(list.size > 1 ? [seconds, 0.5].max : seconds) { list.each { |p| take.call(p) } } }
+    memory = ARTICLES.values.map { |take| allocated_kb { list.each { |p| take.call(p) } } }
+    cells = times.zip(memory).each_with_index.map do |(t, kb), i|
+      ratio = i.zero? ? "" : format(" (%.1fx)", t / times[0])
+      "#{fmt(t)}#{ratio}, #{fmt_kb(kb)}"
+    end
+    readable = measure(seconds) { list.each { |p| FastHtmlParser.parse(p).probably_readable? } }
+    puts "| #{label} | #{cells.join(' | ')} | #{fmt(readable)} |"
+  end
+
+  puts
+  puts "How close the text of the article is to the one Readability itself gives (mean F1 of the words, #{pages.size} pages):"
+  puts
+  ARTICLES.each do |name, take|
+    quality = pages.each_with_index.sum { |p, i| f1(FastHtmlParser::Html.to_text(take.call(p)[0]), expected[i]) } / pages.size
+    puts "- #{name}: #{format('%.3f', quality)}"
+  end
+end
+
 
 # The page with the JSON-LD a shop writes: a "@graph" with the organization, the site and the breadcrumbs, and an
 # ItemList of the products of the page (names, links, images and prices read from the page itself).

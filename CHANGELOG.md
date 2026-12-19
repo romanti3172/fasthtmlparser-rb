@@ -48,6 +48,16 @@ Bringing the port up to z3l.FastHtmlParser 1.9 (to be released as 1.10.0 with th
   exactly what System.Text.Json takes with the options of the .NET version; numbers are read as the .NET `decimal`.
   Identical to the .NET version on the 613 conformance pages (`test_json_ld_*`) and its unit tests
   (`test/json_ld_test.rb`); the benchmark has a JSON-LD section against Nokogiri + `JSON.parse`.
+- Article extraction by the method of Mozilla's Readability (the reader view of Firefox): `HtmlDocument#article` and
+  `Html.article(html, url)` give a `ReadableArticle` (`title`, `byline`, `excerpt`, `site_name`, `published_time`,
+  `image`, `language` from JSON-LD, Open Graph, Twitter and Dublin Core metadata or the page itself; `content` as
+  clean HTML written by the sanitizer, `text_content`, `markdown`, `length`), `nil` for a page without text;
+  `HtmlDocument#probably_readable?` and `Html.probably_readable?` (`min_content_length:`, `min_score:`) are
+  Readability's quick test. The page is not changed (what Readability removes is marked in the tag list), linear time
+  on any markup (`test/article_hardening_test.rb`). Identical to the .NET version on the 613 conformance pages
+  (`test_article_*`) and on the 130 test pages of Mozilla Readability (`test_mozilla_article_*`, with
+  `FHP_READABILITY_PAGES`; CI clones the pages), and its unit tests (`test/article_test.rb`). The benchmark has an
+  article section against ruby-readability.
 - Links resolved against the page: a DEL character in a link is kept (it came out as U+F77F), and escaped bytes of
   U+FFFD, C1 controls and private-use characters stay escaped, as `System.Uri` writes them; the other escaped
   characters of a run are decoded one by one.
@@ -55,6 +65,9 @@ Bringing the port up to z3l.FastHtmlParser 1.9 (to be released as 1.10.0 with th
   for the parse and scrape sections).
 
 ### Fixed
+
+- The text of markup with `<pre>` (`text`, `Html.to_text`) took quadratic time in the number of tags: each piece of
+  text looked at all the text before it.
 
 - `href` and `src` resolve links as .NET's `System.Uri` does in three more cases: the chars of a path are kept as
   written when one of them needs escaping (`"a b(c)"` gave `"a b%28c%29"`), a link with a control char (a tab, a line

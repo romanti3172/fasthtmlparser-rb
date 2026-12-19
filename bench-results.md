@@ -62,3 +62,24 @@ jsonld`, other work running on the machine):
 |---|---:|---:|---:|
 | laptops + JSON-LD, 41 KB | 2.66 ms, 115 KB | 3.25 ms (1.2x), 398 KB | 4.53 ms (1.7x), 386 KB |
 | books + JSON-LD, 63 KB | 3.86 ms, 167 KB | 3.10 ms (0.8x), 383 KB | 5.66 ms (1.5x), 377 KB |
+
+`bundle exec ruby bench.rb 2 article` (Ruby 4.0.9, x64-mingw-ucrt, no JIT; Nokogiri 1.19.7, ruby-readability 0.7.3
+with its default options; `FHP_READABILITY_PAGES` set to the test pages of a mozilla/readability clone):
+
+Take the article of a page (parse + extract the article, its title and metadata; time, and memory allocated per call; the test pages of Mozilla Readability):
+
+| Page | fasthtmlparser article | ruby-readability | fasthtmlparser probably_readable? |
+|---|---:|---:|---:|
+| Ars Technica, 54 KB | 9.85 ms, 576 KB | 9.49 ms (1.0x), 1.1 MB | 3.81 ms |
+| Medium, 116 KB | 16.68 ms, 941 KB | 21.63 ms (1.3x), 3.9 MB | 7.69 ms |
+| Wikipedia, 238 KB | 92.17 ms, 4.8 MB | 93.83 ms (1.0x), 13.1 MB | 10.33 ms |
+| New York Times, 301 KB | 32.49 ms, 2.4 MB | 44.06 ms (1.4x), 5.0 MB | 11.35 ms |
+| The Guardian, 1133 KB | 26.47 ms, 1.5 MB | 42.58 ms (1.6x), 5.4 MB | 10.91 ms |
+| all 130 pages, 24 MB | 2897.86 ms, 153.5 MB | 3722.75 ms (1.3x), 524.3 MB | 663.81 ms |
+
+How close the text of the article is to the one Readability itself gives (mean F1 of the words, 130 pages):
+
+- fasthtmlparser article: 0.990
+- ruby-readability: 0.889
+
+ruby-readability keeps only `div` and `p` by default (no links, lists, tables or images), which is part of its lower F1.
